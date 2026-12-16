@@ -1,26 +1,29 @@
 // ==WindhawkMod==
 // @id              start-menu-widgets
 // @name            Start Menu Widgets
-// @description     One mod for the whole custom Start menu: profile, music, weather, system stats (NET/RAM/CPU/GPU), clock, stopwatch, timer and quick launch tiles
-// @version         0.3
+// @description     One mod for the whole custom Start menu: profile, music, weather, system stats (NET/RAM/CPU/GPU), clock, stopwatch, timer, quick launch and wallpaper tiles
+// @version         0.4
 // @author          you
 // @include         StartMenuExperienceHost.exe
 // @include         explorer.exe
 // @architecture    x86-64
-// @compilerOptions -DWINRT_NO_MAKE_DETECTION -DWINRT_NO_MODULE_LOCK -lole32 -loleaut32 -lruntimeobject -lwinmm -lshell32 -lgdi32 -ldwmapi -lwinhttp -lpdh -ldxgi -ladvapi32
+// @compilerOptions -DWINRT_NO_MAKE_DETECTION -DWINRT_NO_MODULE_LOCK -lole32 -loleaut32 -lruntimeobject -lwinmm -lshell32 -lgdi32 -ldwmapi -lwinhttp -lpdh -ldxgi -ladvapi32 -lws2_32 -lusp10 -ldwrite -lpowrprof -luuid -DWIN32_LEAN_AND_MEAN
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
 /*
 # Start Menu Widgets
 
-Replaces the Recent section of the Start menu with a grid of widgets.
+Adds a widget grid above Recommended in the Start menu.
 This single mod replaces the old "Start Menu Widgets", "Start Menu Media Widget",
 "Start Menu Weather Widget" and "Start Menu System Stats" mods - disable those.
 
+Select **Edit widgets** beside the Widgets heading to arrange tiles, change the grid
+size, or add custom and native widgets. Select **Save** to keep the layout.
+
 The mod loads into two processes:
 - **StartMenuExperienceHost.exe** draws every widget.
-- **explorer.exe** only runs the system-stats collector (performance counters, GPU
+- **explorer.exe** hosts the wallpaper folder picker and the system-stats collector (performance counters, GPU
   and optional CPU temperature are not reachable from the sandboxed Start menu).
   It hands each sample to the Start menu over a named pipe. No files are written.
 */
@@ -28,6 +31,40 @@ The mod loads into two processes:
 
 // ==WindhawkModSettings==
 /*
+- lyrics:
+  - port: 15000
+    $name: Widget listening port
+    $description: Set the same port in the Spotify ivLyrics overlay output settings.
+  - forwardPort: 0
+    $name: Forward to desktop overlay port
+    $description: Enter the local port used by the standalone overlay (1024-65535, for example 15001). Use a different port from the widget. Set to 0 to disable forwarding.
+    $min: 0
+    $max: 65535
+  - previous: 1
+    $name: Previous lines
+  - next: 1
+    $name: Next lines
+  - karaoke: true
+    $name: Animate timed words
+  - size: 18
+    $name: Font size
+  - family: Segoe UI
+    $name: Font family
+    $format: fontFamily
+  - style: Bold
+    $name: Font style
+    $description: Save a font family change, then reopen this list to see its installed faces.
+    $dynamicSelect: true
+  - inactiveOpacity: 50
+    $name: Inactive lyric opacity (%)
+    $min: 0
+    $max: 100
+    $format: slider
+  $name: Spotify lyrics
+  $description: Requires Spotify desktop with Spicetify and ivLyrics installed, overlay output enabled, and the configured loopback port available.
+- cardLibraryFolder: "%ProgramData%\\AdaptiveCards"
+  $name: Adaptive Cards library folder
+  $description: Folder containing the AdaptiveCards.ObjectModel.Uwp and AdaptiveCards.Rendering.Uwp DLLs for this architecture.
 - networkAdapter: ""
   $name: Network adapter filter
   $description: Leave empty to add up all physical adapters. Otherwise enter part of an adapter name, for example I211 or Wi-Fi.
@@ -55,7 +92,9 @@ The mod loads into two processes:
 */
 // ==/WindhawkModSettings==
 
+#include <winsock2.h>
 #include <windows.h>
+#include <dwrite.h>
 #undef GetCurrentTime
 
 
@@ -79,17 +118,20 @@ The mod loads into two processes:
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Notifications.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Markup.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
+#include <winrt/Windows.UI.Xaml.Media.Animation.h>
 #include <winrt/Windows.UI.Xaml.Media.Imaging.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
@@ -103,6 +145,11 @@ The mod loads into two processes:
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <dwmapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <powrprof.h>
+#include <winrt/Windows.Devices.Radios.h>
 
 #ifdef small
 #undef small   // rpcndr.h macro; the media code has a variable with that name
@@ -117,11 +164,21 @@ The mod loads into two processes:
 #include <cwchar>
 #include <cwctype>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Graphics.Imaging.h>
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <sstream>
+#include <iomanip>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <usp10.h>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -134,20 +191,12 @@ using namespace winrt::Windows::UI::Core;
 using namespace winrt::Windows::ApplicationModel::Core;
 
 // ---------- Layout ----------
-static const double kTile = 152, kGap = 20;
+static const double kTile = 156, kColumnGap = 28, kRowGap = 48;
 static const int kCols = 4, kRows = 4;
 static const wchar_t* kRootName = L"WH_WidgetsRoot";
 static const wchar_t* kNs = L" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"";
 
 // ---------- Helpers ----------
-static std::wstring Placeholder(const wchar_t* text, const wchar_t* color) {
-    std::wstring s = LR"X(<Border CornerRadius="8" Background=")X";
-    s += color;
-    s += LR"X("><TextBlock Text=")X";
-    s += text;
-    s += LR"X(" Foreground="White" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="10,0,10,8" /></Border>)X";
-    return s;
-}
 
 static std::wstring Tb(const wchar_t* name, const wchar_t* text, bool temp) {
     std::wstring s = LR"X(<TextBlock Name=")X";
@@ -180,11 +229,13 @@ static std::wstring StatTile(const std::wstring& p, const wchar_t* title, const 
     std::wstring s = L"<Grid>";
     s += LR"X(<Border Name=")X"; s += p;
     s += LR"X(Bg" CornerRadius="8" Background="#191919" />)X";
-    s += LR"X(<Canvas Width="152" Height="152" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"><Path Stroke="#2C2C2C" StrokeThickness="1" Data="M0,19.5 H152 M0,38.5 H152 M0,57.5 H152 M0,76.5 H152 M0,95.5 H152 M0,114.5 H152 M0,133.5 H152" /></Canvas>)X";
-    s += LR"X(<Grid Width="152" Height="152" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"><Grid.Clip><RectangleGeometry Rect="0,0,152,152" /></Grid.Clip><Canvas Name=")X"; s += p;
-    s += LR"X(GridV" Width="190" Height="152" HorizontalAlignment="Left"><Path Stroke="#2C2C2C" StrokeThickness="1" Data="M19.5,0 V152 M38.5,0 V152 M57.5,0 V152 M76.5,0 V152 M95.5,0 V152 M114.5,0 V152 M133.5,0 V152 M152.5,0 V152 M171.5,0 V152 M190.5,0 V152" /></Canvas></Grid>)X";
+    s += LR"X(<Viewbox Stretch="Fill" IsHitTestVisible="False"><Canvas Width="152" Height="152"><Path Stroke="#2C2C2C" StrokeThickness="1" Data="M0,19.5 H152 M0,38.5 H152 M0,57.5 H152 M0,76.5 H152 M0,95.5 H152 M0,114.5 H152 M0,133.5 H152" /></Canvas></Viewbox>)X";
+    s += L"<Canvas IsHitTestVisible=\"False\" Name=\"" + p + L"GridV\"><Path Stroke=\"#2C2C2C\" StrokeThickness=\"1\" Data=\"";
+    for (int x=19;x<=2*kTile+kColumnGap+20;x+=19)
+        s += L"M"+std::to_wstring(x)+L".5,0 V400 ";
+    s += L"\" /></Canvas>";
     s += LR"X(<Canvas Name=")X"; s += p;
-    s += LR"X(Graph" Width="152" Height="152" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"><Polygon Name=")X"; s += p;
+    s += LR"X(Graph" IsHitTestVisible="False"><Polygon Name=")X"; s += p;
     s += LR"X(Fill" Fill=")X"; s += fill;
     s += LR"X(" Points="0,152 0,150 152,150 152,152" /><Polyline Name=")X"; s += p;
     s += LR"X(Line" Stroke=")X"; s += line;
@@ -477,8 +528,38 @@ static std::wstring ProfileWidget() {
     return LR"X(<HyperlinkButton NavigateUri="ms-settings:" Padding="0" CornerRadius="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"><Border Name="ProfBorder" CornerRadius="8"><Border.Background><ImageBrush Stretch="UniformToFill" /></Border.Background><Grid VerticalAlignment="Bottom" Height="44" CornerRadius="0,0,8,8"><Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00000000" Offset="0"/><GradientStop Color="#B3000000" Offset="1"/></LinearGradientBrush></Grid.Background><TextBlock Name="ProfName" Text="" Foreground="White" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,10,8" /></Grid></Border></HyperlinkButton>)X";
 }
 
+static const wchar_t* AlbumBackdrop() { return LR"X(<Border Name="MusicBg" CornerRadius="8" Background="#2B2B2B" /><Border CornerRadius="8" Opacity="0.6" IsHitTestVisible="False"><Border.Background><AcrylicBrush BackgroundSource="Backdrop" TintColor="#00000000" TintOpacity="0" TintLuminosityOpacity="0" FallbackColor="#00000000" /></Border.Background></Border><Border Name="MusicBgTint" CornerRadius="8" Background="Transparent" IsHitTestVisible="False" />)X"; }
+
+static std::wstring BuildMusicWidget(int width, int height) {
+    const bool compact = width == 1 && height == 1;
+    const bool portrait = width == 1 && height > 1;
+    const bool lyrics = width > 1 && height > 1;
+    std::wstring x = compact ? L"<Grid Background=\"Transparent\">" : L"<Grid>";
+    x += AlbumBackdrop();
+    if (lyrics)
+        x += LR"X(<Grid><Grid.RowDefinitions><RowDefinition Height="152"/><RowDefinition Height="*"/></Grid.RowDefinitions>)X";
+    if (portrait)
+        x += LR"X(<Grid><Grid.RowDefinitions><RowDefinition Height="152"/><RowDefinition Height="*"/></Grid.RowDefinitions>)X";
+    else if (!compact)
+        x += LR"X(<Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>)X";
+    x += LR"X(<Border Name="MusicArt" Width="120" Height="120" Margin="16" CornerRadius="6" Background="#4C4A48" VerticalAlignment="Center"><TextBlock Name="MusicArtGlyph" Text="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="40" Foreground="White" Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>)X";
+    if (compact)
+        x += LR"X(<Grid Name="MusicControls" Visibility="Collapsed"><StackPanel VerticalAlignment="Center" Margin="16,0">)X";
+    else if (portrait)
+        x += LR"X(<StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="16,0">)X";
+    else
+        x += LR"X(<StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">)X";
+    x += LR"X(<TextBlock Name="MusicAppName" Text="Music" Foreground="White" Opacity="0.7" FontSize="11" /><TextBlock Name="MusicTitle" Text="Nothing playing" Foreground="White" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Name="MusicArtist" Text="" Foreground="White" Opacity="0.7" FontSize="12" TextTrimming="CharacterEllipsis" /><Grid Name="MusicSeekHost" Height="16" Margin="0,4,0,4" Background="Transparent"><Border Name="MusicSeekTrack" Height="4" CornerRadius="2" Background="#33FFFFFF" VerticalAlignment="Center" /><Border Name="MusicSeekFill" Height="4" Width="0" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource SystemControlHighlightAccentBrush}" /><Ellipse Name="MusicSeekThumb" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False" Fill="{ThemeResource SystemControlHighlightAccentBrush}" Stroke="White" StrokeThickness="2" /></Grid>)X";
+    x += LR"X(<StackPanel Orientation="Horizontal" Spacing="8"><Button Name="MusicPrev" Width="32" Height="32" Padding="0" CornerRadius="16" Background="Transparent" BorderThickness="0" Foreground="White" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE100;" /><Button Name="MusicPlay" Width="32" Height="32" Padding="0" CornerRadius="16" BorderThickness="0" Foreground="White" Background="{ThemeResource SystemControlHighlightAccentBrush}" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE768;" /><Button Name="MusicNext" Width="32" Height="32" Padding="0" CornerRadius="16" Background="Transparent" BorderThickness="0" Foreground="White" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE101;" /></StackPanel>)X";
+    x += L"</StackPanel></Grid>";
+    if (lyrics)
+        x += LR"X(<Canvas Grid.Row="1" Name="LyricLines" Margin="12,4,12,12" IsHitTestVisible="False"/></Grid>)X";
+    x += L"</Grid>";
+    return x;
+}
+
 static std::wstring MusicWidget() {
-    return LR"X(<Grid><Border Name="MusicBg" CornerRadius="8" Background="#2B2B2B" /><Border CornerRadius="8" Opacity="0.6" IsHitTestVisible="False"><Border.Background><AcrylicBrush BackgroundSource="Backdrop" TintColor="#00000000" TintOpacity="0" TintLuminosityOpacity="0" FallbackColor="#00000000" /></Border.Background></Border><Border Name="MusicBgTint" CornerRadius="8" Background="Transparent" IsHitTestVisible="False" /><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Border Name="MusicArt" Width="120" Height="120" Margin="16" CornerRadius="6" Background="#4C4A48" VerticalAlignment="Center"><TextBlock Name="MusicArtGlyph" Text="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="40" Foreground="White" Opacity="0.6" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Name="MusicAppName" Text="Music" Foreground="White" Opacity="0.7" FontSize="11" /><TextBlock Name="MusicTitle" Text="Nothing playing" Foreground="White" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock Name="MusicArtist" Text="" Foreground="White" Opacity="0.7" FontSize="12" TextTrimming="CharacterEllipsis" /><Grid Name="MusicSeekHost" Height="16" Margin="0,4,0,4" Background="Transparent"><Border Name="MusicSeekTrack" Height="4" CornerRadius="2" Background="#33FFFFFF" VerticalAlignment="Center" /><Border Name="MusicSeekFill" Height="4" Width="0" CornerRadius="2" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource SystemControlHighlightAccentBrush}" /><Ellipse Name="MusicSeekThumb" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False" Fill="{ThemeResource SystemControlHighlightAccentBrush}" Stroke="White" StrokeThickness="2" /></Grid><StackPanel Orientation="Horizontal" Spacing="8"><Button Name="MusicPrev" Width="32" Height="32" Padding="0" CornerRadius="16" Background="Transparent" BorderThickness="0" Foreground="White" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE100;" /><Button Name="MusicPlay" Width="32" Height="32" Padding="0" CornerRadius="16" BorderThickness="0" Foreground="White" Background="{ThemeResource SystemControlHighlightAccentBrush}" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE768;" /><Button Name="MusicNext" Width="32" Height="32" Padding="0" CornerRadius="16" Background="Transparent" BorderThickness="0" Foreground="White" FontFamily="Segoe Fluent Icons" FontSize="14" Content="&#xE101;" /></StackPanel></StackPanel></Grid></Grid>)X";
+    return BuildMusicWidget(2, 1);
 }
 
 static std::wstring WeatherWidget() {
@@ -618,7 +699,6 @@ struct IBufferByteAccessQL : ::IUnknown {
     virtual HRESULT __stdcall Buffer(uint8_t** value) = 0;
 };
 static const PROPERTYKEY kPkeyAumid = {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
-static const PROPERTYKEY kPkeyTargetPath = {{0xB9B4B3FC, 0x2B51, 0x4A42, {0xB5, 0xD8, 0x32, 0x41, 0x46, 0xAF, 0xCF, 0x25}}, 2};
 
 static const PROPERTYKEY kPkeyFileDesc = {{0x0CEF7D53, 0xFA64, 0x11D1, {0xA2, 0x03, 0x00, 0x00, 0xF8, 0x1F, 0xED, 0xEE}}, 3};
 
@@ -1312,7 +1392,7 @@ static bool GetScalar(PDH_HCOUNTER h, double& out) {
 static bool GetArray(PDH_HCOUNTER h, std::vector<NamedVal>& out) {
     DWORD bytes = 0, count = 0;
     PDH_STATUS st = PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE, &bytes, &count, nullptr);
-    if (st != PDH_MORE_DATA || bytes == 0) return false;
+    if (st != static_cast<PDH_STATUS>(PDH_MORE_DATA) || bytes == 0) return false;
     std::vector<BYTE> buf(bytes);
     auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
     st = PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE, &bytes, &count, items);
@@ -1901,12 +1981,10 @@ struct UiFrame {
 struct Tiles {
     std::map<std::wstring, FrameworkElement> el;
     std::map<std::wstring, TranslateTransform> tt;
-    FrameworkElement anchor{nullptr};
     bool valid = false;
     DWORD owner = 0;
 };
 
-static const size_t kKnownCount = 23;   // named elements across the four tiles
 static std::mutex g_tilesLock;
 static Tiles g_t;
 static int g_appliedVersion = -1;
@@ -1918,17 +1996,17 @@ static T El(const wchar_t* name) {
     return it->second.try_as<T>();
 }
 
-static PointCollection MakePoints(std::vector<float> const& v, float maxh, bool closed) {
-    PointCollection pc;
-    int n = (int)v.size();
-    if (closed) pc.Append(Point{0.0f, (float)kH});
-    for (int i = 0; i < n; i++) {
-        float x = (float)(i * kW / (n - 1));
-        float y = (float)(kH - 1.0 - (double)v[i] * (double)maxh);
-        pc.Append(Point{x, y});
+static PointCollection MakePoints(std::vector<float> const& v, float maxh, bool closed, float width,float height) {
+    PointCollection points;
+    int count=std::min((int)v.size(),width>1.5*kTile?2*kSamples-1:kSamples);
+    if(count<2) return points;
+    if(closed) points.Append(Point{0,height});
+    for(int i=0;i<count;++i) {
+        float fraction=v[v.size()-count+i]*maxh/(float)(kH-1);
+        points.Append(Point{width*i/(count-1),(height-1)*(1-fraction)});
     }
-    if (closed) pc.Append(Point{(float)kW, (float)kH});
-    return pc;
+    if(closed) points.Append(Point{width,height});
+    return points;
 }
 
 // called on the UI thread right after a stat tile has been created
@@ -1943,9 +2021,7 @@ static void Register(FrameworkElement const& root, std::initializer_list<const w
         g_t.el.insert_or_assign(std::wstring(n), fe);
         g_t.tt.erase(std::wstring(n));
     }
-    auto it = g_t.el.find(L"NetLine");
-    g_t.valid = g_t.el.size() >= kKnownCount && it != g_t.el.end();
-    if (g_t.valid) g_t.anchor = it->second;
+    g_t.valid = !g_t.el.empty();
     g_appliedVersion = -1;
 }
 
@@ -1953,7 +2029,7 @@ static void ApplyOnUiThread(std::shared_ptr<UiFrame> f) {
     try {
         std::lock_guard<std::mutex> l(g_tilesLock);
         if (!g_t.valid || g_t.owner != GetCurrentThreadId()) return;
-        if (!g_t.anchor.IsLoaded()) return;
+
         if (g_appliedVersion == f->version) return;
 
         for (auto const& kv : f->text) {
@@ -1965,12 +2041,16 @@ static void ApplyOnUiThread(std::shared_ptr<UiFrame> f) {
             if (fe) fe.Visibility(kv.second ? Visibility::Visible : Visibility::Collapsed);
         }
         for (auto const& g : f->graphs) {
+            auto pl = El<XPolyline>(g.line.c_str());
+            if (!pl || !pl.IsLoaded()) continue;
+            auto graph=pl.Parent().as<Canvas>();
+            float width=(float)graph.ActualWidth(), height=(float)graph.ActualHeight();
+            if(width<=0 || height<=0) continue;
             if (!g.fill.empty()) {
                 auto pg = El<XPolygon>(g.fill.c_str());
-                if (pg) pg.Points(MakePoints(g.v, g.maxh, true));
+                if (pg) pg.Points(MakePoints(g.v, g.maxh, true,width,height));
             }
-            auto pl = El<XPolyline>(g.line.c_str());
-            if (pl) pl.Points(MakePoints(g.v, g.maxh, false));
+            pl.Points(MakePoints(g.v,g.maxh,false,width,height));
         }
         for (auto nm : {L"NetGridV", L"RamGridV", L"CpuGridV", L"GpuGridV"}) {
             auto cv = El<Canvas>(nm);
@@ -2035,12 +2115,12 @@ static std::wstring GibText(long long bytes, int decimals) {
 struct History {
     std::deque<double> netIn, netOut, ram, cpu, gpu;
     History()
-        : netIn(kSamples, 0.0), netOut(kSamples, 0.0), ram(kSamples, 0.0), cpu(kSamples, 0.0), gpu(kSamples, 0.0) {}
+        : netIn(2*kSamples-1, 0.0), netOut(2*kSamples-1, 0.0), ram(2*kSamples-1, 0.0), cpu(2*kSamples-1, 0.0), gpu(2*kSamples-1, 0.0) {}
 };
 
 static void Push(std::deque<double>& d, double v) {
     d.push_back(v);
-    while ((int)d.size() > kSamples) d.pop_front();
+    while ((int)d.size() > 2*kSamples-1) d.pop_front();
 }
 
 static std::vector<float> Normalize(std::deque<double> const& d, double scale) {
@@ -2572,6 +2652,32 @@ static void Wire(FrameworkElement const& r) {
         return;
     }
 
+    if (auto controls = Get<Grid>(r, L"MusicControls")) {
+        w.app.Visibility(Visibility::Collapsed);
+        w.artist.Visibility(Visibility::Collapsed);
+        w.title.TextAlignment(TextAlignment::Center);
+        using namespace winrt::Windows::UI::Xaml::Media::Animation;
+        Storyboard fade;
+        DoubleAnimation opacity;
+        opacity.To(0.0);
+        Duration duration{};
+        duration.Type = DurationType::TimeSpan;
+        duration.TimeSpan = std::chrono::milliseconds(150);
+        opacity.Duration(duration);
+        Storyboard::SetTarget(opacity, w.art);
+        Storyboard::SetTargetProperty(opacity, L"Opacity");
+        fade.Children().Append(opacity);
+        auto weakControls = winrt::make_weak(controls);
+        fade.Completed([weakControls](auto&&, auto&&) {
+            if (auto row = weakControls.get()) row.Visibility(Visibility::Visible);
+        });
+        r.PointerEntered([fade](auto&&, auto&&) { fade.Begin(); });
+        r.PointerExited([fade, weakControls](auto&&, auto&&) {
+            fade.Stop();
+            if (auto row = weakControls.get()) row.Visibility(Visibility::Collapsed);
+        });
+    }
+
     std::lock_guard<std::mutex> l(g_widgetLock);
     g_w = w;
     g_w.valid = true;
@@ -2909,7 +3015,7 @@ struct WinHttpHandle {
         winrt::hstring(std::wstring(step) + L" failed (error " + std::to_wstring(err) + L")"));
 }
 
-static std::wstring HttpGetString(std::wstring const& url) {
+static std::string HttpGetBytes(std::wstring const& url, size_t limit) {
     wchar_t host[256] = {};
     wchar_t path[1024] = {};
     wchar_t extra[2048] = {};
@@ -2959,9 +3065,14 @@ static std::wstring HttpGetString(std::wstring const& url) {
         DWORD read = 0;
         if (!WinHttpReadData(req.h, &body[old], avail, &read)) ThrowWinHttp(L"WinHttpReadData");
         body.resize(old + read);
-        if (body.size() > 4 * 1024 * 1024) throw winrt::hresult_error(E_FAIL, L"Response too large");
+        if (body.size() > limit) throw winrt::hresult_error(E_FAIL, L"Response too large");
     }
 
+    return body;
+}
+
+static std::wstring HttpGetString(std::wstring const& url) {
+    auto body = HttpGetBytes(url, 4 * 1024 * 1024);
     if (body.empty()) return L"";
     int n = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
     std::wstring out(n > 0 ? n : 0, L'\0');
@@ -3224,8 +3335,7 @@ static void Stop() {
 // Card host: shows a REAL Windows widget (Phone Link by default) inside a tile.
 // The mod registers as a widget host with the Windows widget service, creates the
 // widget, reads its Adaptive Card template + data, expands the template and draws
-// the card. Nothing about the Phone Link layout is hand-built: change kDefinitionId
-// to show any other widget (ids are listed by the widget-host-probe mod).
+// the card. The picker uses definition IDs from the installed widget catalog.
 // ===========================================================================
 
 namespace cardhost {
@@ -3235,7 +3345,6 @@ using namespace winrt::Windows::Foundation;
 using namespace winrt::Windows::Storage::Streams;
 using namespace winrt::Windows::UI::Xaml::Media;
 using namespace winrt::Windows::UI::Xaml::Media::Imaging;
-using winrt::Windows::Security::Cryptography::CryptographicBuffer;
 
 // the Foundation using-directive also exposes winrt's IUnknown/IInspectable, so name the COM ones explicitly
 using ComUnknown = ::IUnknown;
@@ -3265,6 +3374,9 @@ struct IWidgetProviderDefinitionABI : ComInspectable {
 struct IWidgetCapabilityABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Size(INT32* value) = 0;   // 0 small, 1 medium, 2 large
 };
+struct IWidgetThemeResourcesABI : ComInspectable {
+    virtual HRESULT STDMETHODCALLTYPE get_Icon(void** value) = 0;
+};
 struct IWidgetDefinitionABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Id(HSTRING* value) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_ProviderDefinition(IWidgetProviderDefinitionABI** value) = 0;
@@ -3272,6 +3384,7 @@ struct IWidgetDefinitionABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Description(HSTRING* value) = 0;
     virtual HRESULT STDMETHODCALLTYPE get_AllowMultiple(unsigned char* value) = 0;
     virtual HRESULT STDMETHODCALLTYPE GetWidgetCapabilities(UINT32* count, IWidgetCapabilityABI*** items) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetThemeResource(INT32 theme, IWidgetThemeResourcesABI** resources) = 0;
 };
 struct IWidgetCatalogABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE GetWidgetDefinitions(UINT32* count, void*** items) = 0;
@@ -3299,6 +3412,8 @@ struct IWidgetABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE DeleteAsync(void** op) = 0;
     virtual HRESULT STDMETHODCALLTYPE SetCustomStateAsync(HSTRING state, void** op) = 0;
     virtual HRESULT STDMETHODCALLTYPE SetSizeAsync(INT32 size, void** op) = 0;
+    virtual HRESULT STDMETHODCALLTYPE add_WidgetUpdated(ComUnknown* handler, INT64* token) = 0;
+    virtual HRESULT STDMETHODCALLTYPE remove_WidgetUpdated(INT64 token) = 0;
 };
 struct IWidgetHostContextABI : ComInspectable {
     virtual HRESULT STDMETHODCALLTYPE get_Id(HSTRING* value) = 0;
@@ -3324,7 +3439,7 @@ struct IAsyncOpABI : ComInspectable {   // IAsyncOperation<T>: put_Completed, ge
 };
 
 // our side of the host registration: an object that tells the service who we are
-struct HostContextObj : IWidgetHostContextABI {
+struct HostContextObj final : IWidgetHostContextABI {
     volatile LONG ref = 1;
     HSTRING id = nullptr;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) {
@@ -3611,6 +3726,8 @@ static Val CallFn(const std::wstring& nameIn, std::vector<Val> const& a) {
     return Val{};
 }
 
+static size_t FindClose(const std::wstring& s, size_t from);
+
 struct Parser {
     const std::wstring& s;
     Scope const& sc;
@@ -3735,6 +3852,14 @@ struct Parser {
         Ws();
         if (p >= s.size()) return Val{};
         wchar_t c = s[p];
+        if (c == L'{') {
+            size_t end = FindClose(s, p + 1);
+            JsonObject object;
+            if (end != std::wstring::npos && JsonObject::TryParse(s.substr(p, end - p + 1), object)) {
+                p = end + 1;
+                return FromJson(object);
+            }
+        }
         if (c == L'(') {
             p++;
             Val v = Expr();
@@ -3776,6 +3901,11 @@ struct Parser {
                         if (p < s.size() && s[p] == L')') p++;
                         break;
                     }
+                }
+                if (LowerW(id) == L"getproperty") {
+                    if (args.size() == 1) return ResolveIdent(ToStr(args[0]), sc);
+                    if (args.size() == 2) return Prop(args[0], ToStr(args[1]));
+                    return Val{};
                 }
                 return CallFn(id, args);
             }
@@ -3892,6 +4022,8 @@ static IJsonValue ExpandObject(JsonObject const& o, Scope sc, bool applyData) {
         if (k == L"$data" || k == L"$when") continue;
         IJsonValue nv = ExpandValue(kv.Value(), sc);
         if (nv.ValueType() == JsonValueType::Null) continue;   // unresolved binding: leave the property out
+        if (k == L"backgroundImage" && nv.ValueType() == JsonValueType::Object &&
+            nv.GetObject().GetNamedString(L"url", L"").empty()) continue;
         out.SetNamedValue(k, nv);
     }
     return out;
@@ -3920,24 +4052,6 @@ static std::wstring JStr(JsonObject const& o, const wchar_t* k, const wchar_t* d
         case JsonValueType::Boolean: return v.GetBoolean() ? L"true" : L"false";
         default: return def;
     }
-}
-static bool JBool(JsonObject const& o, const wchar_t* k, bool def) {
-    if (!o.HasKey(k)) return def;
-    IJsonValue v = o.GetNamedValue(k);
-    if (v.ValueType() == JsonValueType::Boolean) return v.GetBoolean();
-    if (v.ValueType() == JsonValueType::String) return LowerW(std::wstring(v.GetString().c_str())) == L"true";
-    return def;
-}
-static double JNum(JsonObject const& o, const wchar_t* k, double def) {
-    if (!o.HasKey(k)) return def;
-    IJsonValue v = o.GetNamedValue(k);
-    if (v.ValueType() == JsonValueType::Number) return v.GetNumber();
-    if (v.ValueType() == JsonValueType::String) return wcstod(v.GetString().c_str(), nullptr);
-    return def;
-}
-static JsonArray JArr(JsonObject const& o, const wchar_t* k) {
-    if (o.HasKey(k) && o.GetNamedValue(k).ValueType() == JsonValueType::Array) return o.GetNamedValue(k).GetArray();
-    return JsonArray();
 }
 
 
@@ -4081,12 +4195,14 @@ static void NotifyAction(IWidgetABI* w, const std::wstring& verb, const std::wst
     }
 }
 
-static IRandomAccessStream CopyStream(IRandomAccessStreamWithContentType const& src) {
+static IRandomAccessStream CopyStream(IRandomAccessStreamWithContentType const& src, bool& svg) {
     uint32_t size = (uint32_t)src.Size();
     DataReader rd(src.GetInputStreamAt(0));
     rd.LoadAsync(size).get();
     std::vector<uint8_t> bytes(size);
     rd.ReadBytes(bytes);
+    std::string prefix(bytes.begin(), bytes.begin() + std::min<size_t>(size, 1024));
+    svg = src.ContentType() == L"image/svg+xml" || prefix.find("<svg") != std::string::npos;
     InMemoryRandomAccessStream mem;
     DataWriter w(mem);
     w.WriteBytes(bytes);
@@ -4097,7 +4213,8 @@ static IRandomAccessStream CopyStream(IRandomAccessStreamWithContentType const& 
 }
 
 // the title, provider icon and "customizable" flag the Widgets Board shows around the card
-static void LoadMeta(const std::wstring& defId, std::wstring& title, IRandomAccessStream& icon, bool& customizable, INT32& sizeMask) {
+static bool SystemUsesLightTheme();
+static void LoadMeta(const std::wstring& defId, std::wstring& title, IRandomAccessStream& icon, bool& svg, bool& customizable, INT32& sizeMask) {
     ComUnknown* unk = nullptr;
     if (FAILED(CoCreateInstance(kClsidCatalog, nullptr, CLSCTX_LOCAL_SERVER, kIidIUnknown, (void**)&unk)) || !unk) return;
     IWidgetCatalogABI* cat = nullptr;
@@ -4126,18 +4243,24 @@ static void LoadMeta(const std::wstring& defId, std::wstring& title, IRandomAcce
                 if (SUCCEEDED(d2->get_IsCustomizable(&c))) customizable = c != 0;
                 d2->Release();
             }
-            IWidgetProviderDefinitionABI* pd = nullptr;
-            if (SUCCEEDED(d->get_ProviderDefinition(&pd)) && pd) {
-                void* raw = nullptr;
-                if (SUCCEEDED(pd->get_Icon(&raw)) && raw) {
-                    try {
-                        winrt::Windows::Foundation::IUnknown u{raw, winrt::take_ownership_from_abi};
-                        auto ref = u.as<IRandomAccessStreamReference>();
-                        icon = CopyStream(ref.OpenReadAsync().get());
-                    } catch (...) {
-                    }
+            void* raw = nullptr;
+            IWidgetThemeResourcesABI* resources = nullptr;
+            if (SUCCEEDED(d->GetThemeResource(SystemUsesLightTheme() ? 1 : 0, &resources)) && resources) {
+                resources->get_Icon(&raw);
+                resources->Release();
+            }
+            if (!raw) {
+                IWidgetProviderDefinitionABI* provider = nullptr;
+                if (SUCCEEDED(d->get_ProviderDefinition(&provider)) && provider) {
+                    provider->get_Icon(&raw);
+                    provider->Release();
                 }
-                pd->Release();
+            }
+            if (raw) {
+                try {
+                    winrt::Windows::Foundation::IUnknown u{raw, winrt::take_ownership_from_abi};
+                    icon = CopyStream(u.as<IRandomAccessStreamReference>().OpenReadAsync().get(), svg);
+                } catch (winrt::hresult_error const&) {}
             }
             d->Release();
         }
@@ -4148,21 +4271,22 @@ static void LoadMeta(const std::wstring& defId, std::wstring& title, IRandomAcce
 }
 
 // the pencil button: asks the widget's provider to open its own settings window
-static void NotifyCustomization(IWidgetABI* w) {
+static bool NotifyCustomization(IWidgetABI* w) {
     IWidget2ABI* w2 = nullptr;
     if (FAILED(w->QueryInterface(kIidWidget2, (void**)&w2)) || !w2) {
         Wh_Log(L"CardHost: this widget does not support customization");
-        return;
+        return false;
     }
     void* op = nullptr;
     HRESULT hr = w2->NotifyCustomizationRequestedAsync(&op);
     if (SUCCEEDED(hr) && op) {
-        AwaitAsync((ComUnknown*)op, 10000);
+        hr = AwaitAsync((ComUnknown*)op, 10000);
         ((ComUnknown*)op)->Release();
     } else {
         Wh_Log(L"CardHost: customization request failed (0x%08X)", (unsigned)hr);
     }
     w2->Release();
+    return SUCCEEDED(hr) && op;
 }
 
 // tells the widget which size it is shown at, so its provider sends the matching layout
@@ -4290,6 +4414,7 @@ struct ActionHandler;
 struct CardFrame;
 
 struct Tile : std::enable_shared_from_this<Tile> {
+    std::atomic<bool> redraw{true}, active{true};
     std::wstring key;                      // widget id, or a name such as "Phone Link" or "Witals|CPU"
     // worker side
     HANDLE thread = nullptr;
@@ -4304,6 +4429,10 @@ struct Tile : std::enable_shared_from_this<Tile> {
     Border host{nullptr};
     DWORD owner = 0;
     bool wired = false;
+    std::atomic<bool> editing{false};
+    bool awaitingEditor = false;
+    std::wstring normalCard, normalTemplate, dismissedTemplate, currentTemplate;
+    PendingAction cancelAction;
     int applied = -1;
     std::wstring shownCard;
     std::shared_ptr<CardFrame> latest;     // newest frame that arrived before the tile was on screen
@@ -4410,7 +4539,7 @@ static void HandleAction(void* argsRaw, Tile* tile) {
 struct IActionHandlerABI : ComUnknown {   // TypedEventHandler<RenderedAdaptiveCard, AdaptiveActionEventArgs>
     virtual HRESULT STDMETHODCALLTYPE Invoke(void* sender, void* args) = 0;
 };
-struct ActionHandler : IActionHandlerABI {
+struct ActionHandler final : IActionHandlerABI {
     volatile LONG ref = 1;
     Tile* tile;
     explicit ActionHandler(Tile* t) : tile(t) {}
@@ -4463,12 +4592,16 @@ static std::wstring HostConfigJson(bool light) {
     std::wstring fg = light ? L"#FF1B1B1B" : L"#FFFFFFFF";
     std::wstring sub = light ? L"#99000000" : L"#C8FFFFFF";
     std::wstring emph = light ? L"#14000000" : L"#1AFFFFFF";
+    using namespace winrt::Windows::UI::ViewManagement;
+    auto accentColor = UISettings().GetColorValue(light ? UIColorType::AccentDark1 : UIColorType::AccentLight1);
+    wchar_t accent[10];
+    swprintf_s(accent, L"#FF%02X%02X%02X", accentColor.R, accentColor.G, accentColor.B);
     auto set = [&](const wchar_t* style, const std::wstring& bg) {
         return std::wstring(L"\"") + style + L"\":{\"backgroundColor\":\"" + bg + L"\",\"foregroundColors\":{"
                L"\"default\":{\"default\":\"" + fg + L"\",\"subtle\":\"" + sub + L"\"},"
                L"\"dark\":{\"default\":\"#FF000000\",\"subtle\":\"#99000000\"},"
                L"\"light\":{\"default\":\"#FFFFFFFF\",\"subtle\":\"#CCFFFFFF\"},"
-               L"\"accent\":{\"default\":\"#FF60CDFF\",\"subtle\":\"#FF4CC2FF\"},"
+               L"\"accent\":{\"default\":\"" + std::wstring(accent) + L"\",\"subtle\":\"" + accent + L"\"},"
                L"\"good\":{\"default\":\"#FF6CCB5F\",\"subtle\":\"#FF6CCB5F\"},"
                L"\"warning\":{\"default\":\"#FFFCE100\",\"subtle\":\"#FFFCE100\"},"
                L"\"attention\":{\"default\":\"#FFFF99A4\",\"subtle\":\"#FFFF99A4\"}}}";
@@ -4580,12 +4713,50 @@ static void LogCardIssues(IRenderedAdaptiveCardABI* rc) {
     }
 }
 
+static void RoundCardElements(DependencyObject const& node) {
+    auto round = [](auto const& element) {
+        auto background = element.Background();
+        auto solid = background.template try_as<SolidColorBrush>();
+        auto radius = element.CornerRadius();
+        if (background && (!solid || solid.Color().A) &&
+            !radius.TopLeft && !radius.TopRight && !radius.BottomLeft && !radius.BottomRight)
+            element.CornerRadius({4,4,4,4});
+    };
+    if (auto border = node.try_as<Border>()) round(border);
+    else if (auto grid = node.try_as<Grid>()) round(grid);
+    else if (auto stack = node.try_as<StackPanel>()) round(stack);
+    else if (auto control = node.try_as<Control>()) round(control);
+    else if (auto rectangle = node.try_as<winrt::Windows::UI::Xaml::Shapes::Rectangle>()) {
+        if (!rectangle.RadiusX() && !rectangle.RadiusY()) {
+            rectangle.RadiusX(4); rectangle.RadiusY(4);
+        }
+    } else if (auto element = node.try_as<FrameworkElement>()) {
+        auto panel = element.try_as<Panel>();
+        if (element.try_as<Image>() || (panel && panel.Background())) {
+            auto visual = Hosting::ElementCompositionPreview::GetElementVisual(element);
+            if (!visual.Clip()) {
+                auto geometry = visual.Compositor().CreateRoundedRectangleGeometry();
+                geometry.CornerRadius({4,4});
+                geometry.Size({static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+                element.SizeChanged([geometry](auto&&, SizeChangedEventArgs const& args) {
+                    auto size = args.NewSize();
+                    geometry.Size({size.Width, size.Height});
+                });
+                visual.Clip(visual.Compositor().CreateGeometricClip(geometry));
+            }
+        }
+    }
+    for (int i = 0, count = VisualTreeHelper::GetChildrenCount(node); i < count; ++i)
+        RoundCardElements(VisualTreeHelper::GetChild(node, i));
+}
+
 // replaces the tile's card with a freshly rendered one
 static bool RenderInto(Tile& t, const std::wstring& json) {
     if (json == t.shownCard) return true;   // nothing changed
 
     UINT32 w = (UINT32)t.host.ActualWidth(), h = (UINT32)t.host.ActualHeight();
-    if (w > 0 && h > 0) g_renderer->SetFixedDimensions(w, h);   // lets "height: stretch" know how much room there is
+    if (t.editing) g_renderer->ResetFixedDimensions();
+    else if (w > 0 && h > 0) g_renderer->SetFixedDimensions(w, h);   // lets "height: stretch" know how much room there is
 
     HSTRING hs = MakeHs(json.c_str());
     void* rraw = nullptr;
@@ -4606,7 +4777,21 @@ static bool RenderInto(Tile& t, const std::wstring& json) {
     }
     winrt::Windows::Foundation::IUnknown u{feRaw, winrt::take_ownership_from_abi};
     FrameworkElement fe = u.as<FrameworkElement>();
-    t.host.Child(fe);
+    fe.Loaded([](auto const& sender, auto&&) { RoundCardElements(sender.template as<DependencyObject>()); });
+    if (t.editing) {
+        ScrollViewer scroll;
+        // The Adaptive Cards panel hides overflowing controls during layout.
+        // Give the editor a board-sized canvas inside the tile-sized viewport.
+        fe.MinHeight(std::max(464.0, static_cast<double>(h)));
+        scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Visible);
+        scroll.HorizontalScrollMode(ScrollMode::Disabled);
+        scroll.VerticalScrollMode(ScrollMode::Enabled);
+        scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        scroll.Content(fe);
+        t.host.Child(scroll);
+    } else {
+        t.host.Child(fe);
+    }
 
     INT64 token = 0;
     rc->add_Action(static_cast<IActionHandlerABI*>(t.handler), &token);
@@ -4782,13 +4967,40 @@ static DWORD WINAPI CatalogWorker(LPVOID) {
 
 // ---- hand-over to the UI thread ----
 
+// Providers supply their own cancel action, which may be nested inside an ActionSet.
+static bool FindCancelAction(IJsonValue const& value, PendingAction& result) {
+    if (value.ValueType() == JsonValueType::Array) {
+        for (auto child : value.GetArray()) if (FindCancelAction(child, result)) return true;
+    } else if (value.ValueType() == JsonValueType::Object) {
+        auto object = value.GetObject();
+        if (JStr(object, L"type") == L"Action.Execute") {
+            auto verb = JStr(object, L"verb");
+            auto name = LowerW(verb);
+            if (name.starts_with(L"cancel") || name == L"exitcustomization") {
+                result = {verb, object.HasKey(L"data") ? std::wstring(object.GetNamedValue(L"data").Stringify()) : L"{}"};
+                return true;
+            }
+        }
+        for (auto key : {L"body", L"items", L"columns", L"actions", L"selectAction"}) {
+            if (object.HasKey(key) && FindCancelAction(object.GetNamedValue(key), result)) return true;
+        }
+    }
+    return false;
+}
+
 struct CardFrame {
     std::shared_ptr<Tile> tile;
     int version = 0;
     std::wstring title;
     IRandomAccessStream icon{nullptr};
+    bool svg = false;
     bool customizable = false;
     bool hasCard = false;
+    std::wstring sourceTemplate;
+    PendingAction cancelAction;
+    bool settingsPayload = false;
+    bool emptyHeader = false;
+    std::wstring headerIcon;
     std::wstring cardJson;   // the expanded card
     std::wstring status;
 };
@@ -4804,12 +5016,43 @@ static void ApplyOnUiThread(std::shared_ptr<CardFrame> f) {
         if (f->version <= t.applied) return;
         t.applied = f->version;
 
+        if (f->hasCard) {
+            if (t.awaitingEditor && f->sourceTemplate != t.normalTemplate) {
+                t.awaitingEditor = false;
+                if (!t.editing) {
+                    t.dismissedTemplate = f->sourceTemplate;
+                    if (!f->cancelAction.verb.empty())
+                        PostAction(t, f->cancelAction.verb, f->cancelAction.data);
+                }
+            }
+            if (t.editing && !t.currentTemplate.empty() && t.currentTemplate != t.normalTemplate &&
+                f->sourceTemplate == t.normalTemplate) t.editing = false;
+            if (f->settingsPayload && f->sourceTemplate != t.dismissedTemplate) t.editing = true;
+            t.currentTemplate = f->sourceTemplate;
+            t.cancelAction = f->cancelAction;
+            if (t.normalCard.empty() && !t.cancelAction.verb.empty() && t.dismissedTemplate.empty())
+                t.editing = true;
+        }
         t.title.Text(winrt::hstring(f->title));
         t.edit.Visibility(f->customizable ? Visibility::Visible : Visibility::Collapsed);
-        if (f->icon) {
-            BitmapImage b;
-            b.SetSourceAsync(f->icon.CloneStream());
-            t.icon.Source(b);
+        t.icon.Visibility(Visibility::Collapsed);
+        if (!f->headerIcon.empty()) {
+            try {
+                BitmapImage image(winrt::Windows::Foundation::Uri(f->headerIcon));
+                t.icon.Source(image); t.icon.Visibility(Visibility::Visible);
+            } catch (hresult_error const&) {}
+        }
+        if (!f->emptyHeader && f->icon && t.icon.Visibility()!=Visibility::Visible) {
+            if (f->svg) {
+                SvgImageSource source;
+                source.RasterizePixelWidth(32);
+                source.SetSourceAsync(f->icon.CloneStream());
+                t.icon.Source(source);
+            } else {
+                BitmapImage source;
+                source.SetSourceAsync(f->icon.CloneStream());
+                t.icon.Source(source);
+            }
             t.icon.Visibility(Visibility::Visible);
         }
 
@@ -4817,7 +5060,14 @@ static void ApplyOnUiThread(std::shared_ptr<CardFrame> f) {
         std::wstring status = f->status;
         if (f->hasCard) {
             if (!EnsureRenderer()) status = g_rendererError;
-            else drawn = RenderInto(t, f->cardJson);
+            else {
+                if (!t.editing && f->sourceTemplate != t.dismissedTemplate) {
+                    t.normalCard = f->cardJson;
+                    t.normalTemplate = f->sourceTemplate;
+                    t.dismissedTemplate.clear();
+                }
+                drawn = RenderInto(t, t.editing || t.normalCard.empty() ? f->cardJson : t.normalCard);
+            }
             if (!drawn && status.empty()) status = L"The card could not be drawn";
         }
         if (drawn) {
@@ -4888,36 +5138,15 @@ static void Summarize(IJsonValue const& v, std::wstring& out) {
     }
 }
 
-// layout rules so the card matches the tile: the header is drawn over the card, so leave room for it at the
-// top, and in the small layout drop the "fill the rest" placeholders (the Widgets Board has no room for them)
-static void PrepareCard(IJsonValue const& card, int size) {
-    if (card.ValueType() != JsonValueType::Object) return;
-    JsonObject o = card.GetObject();
-    if (!o.HasKey(L"body") || o.GetNamedValue(L"body").ValueType() != JsonValueType::Array) return;
-    JsonArray body = o.GetNamedValue(L"body").GetArray();
-    if (size == 0) {
-        for (int i = (int)body.Size() - 1; i >= 0; i--) {
-            IJsonValue item = body.GetAt((uint32_t)i);
-            if (item.ValueType() != JsonValueType::Object) continue;
-            if (LowerW(JStr(item.GetObject(), L"height")) == L"stretch") body.RemoveAt((uint32_t)i);
-        }
-    }
-    JsonObject spacer;
-    spacer.SetNamedValue(L"type", JsonValue::CreateStringValue(L"TextBlock"));
-    spacer.SetNamedValue(L"text", JsonValue::CreateStringValue(L"\u00A0"));
-    spacer.SetNamedValue(L"size", JsonValue::CreateStringValue(L"Large"));
-    spacer.SetNamedValue(L"spacing", JsonValue::CreateStringValue(L"None"));
-    body.InsertAt(0, spacer);
-}
-
 static std::shared_ptr<CardFrame> BuildFrame(std::shared_ptr<Tile> tile, int version, const std::wstring& title,
-                                             IRandomAccessStream const& icon, bool customizable, int size,
+                                             IRandomAccessStream const& icon, bool svg, bool customizable, int size,
                                              const std::wstring& tmpl, const std::wstring& data, const std::wstring& status) {
     auto f = std::make_shared<CardFrame>();
     f->tile = tile;
     f->version = version;
     f->title = title;
     f->icon = icon;
+    f->svg = svg;
     f->customizable = customizable;
     f->status = status;
     if (!tmpl.empty()) {
@@ -4929,12 +5158,64 @@ static std::shared_ptr<CardFrame> BuildFrame(std::shared_ptr<Tile> tile, int ver
                 JsonObject host;   // what the Widgets Board tells every card about itself
                 host.SetNamedValue(L"hostTheme", JsonValue::CreateStringValue(HostThemeName()));
                 host.SetNamedValue(L"widgetSize", JsonValue::CreateStringValue(size == 0 ? L"small" : size == 1 ? L"medium" : L"large"));
+                host.SetNamedValue(L"isHeaderSupported",JsonValue::CreateBooleanValue(true));
+                host.SetNamedValue(L"isSettingsPayload", JsonValue::CreateBooleanValue(tile && tile->editing.load()));
+                for(auto flag:{L"isHeader",L"isWebSupported"})
+                    host.SetNamedValue(flag, JsonValue::CreateBooleanValue(false));
                 Scope sc;
                 sc.root = d;
                 sc.data = d;
                 sc.host = host;
+                // Some providers restore an editor after Start closes. Evaluate its
+                // root condition in both contexts, independently of the pencil state.
+                if (t.HasKey(L"$when")) {
+                    auto condition = t.GetNamedValue(L"$when");
+                    host.SetNamedValue(L"isSettingsPayload", JsonValue::CreateBooleanValue(false));
+                    bool normal = Truthy(FromJson(ExpandValue(condition, sc)));
+                    host.SetNamedValue(L"isSettingsPayload", JsonValue::CreateBooleanValue(true));
+                    f->settingsPayload = !normal && Truthy(FromJson(ExpandValue(condition, sc)));
+                    host.SetNamedValue(L"isSettingsPayload", JsonValue::CreateBooleanValue(f->settingsPayload || (tile && tile->editing.load())));
+                }
                 IJsonValue card = ExpandValue(t, sc);
-                PrepareCard(card, size);
+
+                if(card.ValueType()==JsonValueType::Object) {
+                    auto object=card.GetObject();
+                    if(t.HasKey(L"header")) {
+                        host.SetNamedValue(L"isHeader",JsonValue::CreateBooleanValue(true));
+                        Scope headerScope = sc;
+                        if (t.HasKey(L"$data")) {
+                            auto context = ExpandValue(t.GetNamedValue(L"$data"), sc);
+                            if (context.ValueType() == JsonValueType::Object) headerScope.data = context;
+                        }
+                        auto header=ExpandValue(t.GetNamedValue(L"header"),headerScope);
+                        if(header.ValueType()==JsonValueType::String) f->title=header.GetString();
+                        else if(header.ValueType()==JsonValueType::Object) {
+                            auto details=header.GetObject();
+                            if(details.HasKey(L"text")) f->title=JStr(details,L"text");
+                            f->headerIcon=JStr(details,L"iconUrl");
+                        } else if(header.ValueType()==JsonValueType::Null) {
+                            f->emptyHeader=true; f->title.clear();
+                        }
+                        if (object.HasKey(L"header")) object.Remove(L"header");
+                    }
+                    if(!f->emptyHeader && object.HasKey(L"body") &&
+                       object.GetNamedValue(L"body").ValueType()==JsonValueType::Array) {
+                        auto reserve=JsonObject::Parse(LR"({"type":"Container","minHeight":"22px","spacing":"none","items":[{"type":"TextBlock","text":"\u200b","size":"small"}]})");
+                        auto body = object.GetNamedArray(L"body");
+                        if (size == 0 && tile && LowerW(tile->key).find(L"weather") != std::wstring::npos) {
+                            for (auto child : body) {
+                                if (child.ValueType() != JsonValueType::Object) continue;
+                                auto element = child.GetObject();
+                                auto spacing = LowerW(JStr(element, L"spacing"));
+                                if (spacing == L"large" || spacing == L"medium")
+                                    element.SetNamedValue(L"spacing", JsonValue::CreateStringValue(L"small"));
+                            }
+                        }
+                        body.InsertAt(0, reserve);
+                    }
+                }
+                f->sourceTemplate = tmpl;
+                FindCancelAction(card, f->cancelAction);
                 f->cardJson = card.Stringify().c_str();
                 f->hasCard = true;
                 f->status.clear();
@@ -4956,6 +5237,22 @@ static std::shared_ptr<CardFrame> BuildFrame(std::shared_ptr<Tile> tile, int ver
     return f;
 }
 
+// TypedEventHandler<Widget, WidgetUpdatedEventArgs> from the Widgets platform metadata.
+struct IWidgetUpdatedHandler : ComUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Invoke(ComInspectable*, ComInspectable*) = 0;
+};
+} // namespace cardhost
+__CRT_UUID_DECL(cardhost::IWidgetUpdatedHandler, 0x363ffa1c, 0x6a4b, 0x501d, 0xb7, 0x53, 0x56, 0xda, 0x19, 0x91, 0xf5, 0xff)
+namespace cardhost {
+struct WidgetUpdateWake final : winrt::implements<WidgetUpdateWake, IWidgetUpdatedHandler> {
+    explicit WidgetUpdateWake(HANDLE event) : wake(event) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ComInspectable*, ComInspectable*) noexcept override {
+        SetEvent(wake.get());
+        return S_OK;
+    }
+    winrt::handle wake;
+};
+
 static DWORD WINAPI TileWorker(LPVOID param) {
     Tile* tile = (Tile*)param;
     std::shared_ptr<Tile> self = tile->shared_from_this();
@@ -4968,17 +5265,38 @@ static DWORD WINAPI TileWorker(LPVOID param) {
         IWidgetABI* widget = nullptr;
         std::wstring defId, title, lastTemplate, lastData, lastStatus;
         IRandomAccessStream icon{nullptr};
+        bool svg = false;
         bool customizable = false;
         INT32 sizeMask = 0;
         int appliedSize = -1;
         std::wstring status = L"Looking for the widget...";
         int version = 0;
+        INT64 updateToken = 0;
+        bool subscribed = false;
+        auto unsubscribe = [&] {
+            if (subscribed) widget->remove_WidgetUpdated(updateToken);
+            subscribed = false;
+        };
         ULONGLONG nextConnect = 0;
         bool needFrame = true;
         bool loggedData = false;
 
         while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
             ULONGLONG now = GetTickCount64();
+
+            if (!tile->active) {
+                unsubscribe();
+                std::vector<PendingAction> pending;
+                {
+                    std::lock_guard<std::mutex> lock(tile->qLock);
+                    pending.swap(tile->queue);
+                }
+                for (const auto& action : pending)
+                    if (widget && action.verb != kCustomizeVerb) NotifyAction(widget, action.verb, action.data);
+                HANDLE waits[] = {g_stopEvent,tile->actionEvent};
+                WaitForMultipleObjects(2,waits,FALSE,INFINITE);
+                continue;
+            }
 
             if (defId.empty()) {   // which widget is this tile? (an id, or a name from the catalog)
                 WidgetInfo info;
@@ -4996,11 +5314,11 @@ static DWORD WINAPI TileWorker(LPVOID param) {
 
             if (!defId.empty() && !widget && now >= nextConnect) {
                 host = ConnectHost();
-                if (host) widget = EnsureWidget(host, defId, tile->sizeWanted.load());
+                if (host) widget = EnsureWidget(host, defId, PickSize(tile->sizeWanted.load(), sizeMask));
                 if (widget) {
                     sizeMask = 0;
                     appliedSize = -1;
-                    LoadMeta(defId, title, icon, customizable, sizeMask);
+                    LoadMeta(defId, title, icon, svg, customizable, sizeMask);
                     status = L"Waiting for the widget...";
                     lastTemplate.clear();
                     lastData.clear();
@@ -5016,13 +5334,24 @@ static DWORD WINAPI TileWorker(LPVOID param) {
             }
 
             if (widget) {
+                if (!subscribed) {
+                    HANDLE wake = nullptr;
+                    if (DuplicateHandle(GetCurrentProcess(), tile->actionEvent, GetCurrentProcess(),
+                                        &wake, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+                        auto handler = winrt::make_self<WidgetUpdateWake>(wake);
+                        subscribed = SUCCEEDED(widget->add_WidgetUpdated(static_cast<IWidgetUpdatedHandler*>(handler.get()), &updateToken));
+                    }
+                }
                 std::vector<PendingAction> acts;
                 {
                     std::lock_guard<std::mutex> l(tile->qLock);
                     acts.swap(tile->queue);
                 }
                 for (auto const& a : acts) {
-                    if (a.verb == kCustomizeVerb) NotifyCustomization(widget);
+                    if (a.verb == kCustomizeVerb) {
+                        if (!NotifyCustomization(widget)) tile->editing = false;
+                        needFrame = true;
+                    }
                     else NotifyAction(widget, a.verb, a.data);
                 }
 
@@ -5037,6 +5366,7 @@ static DWORD WINAPI TileWorker(LPVOID param) {
                 bool ok = FetchString(widget, true, t) && FetchString(widget, false, d);
                 if (!ok) {
                     Wh_Log(L"CardHost: lost the widget service for \"%s\", reconnecting", tile->key.c_str());
+                    unsubscribe();
                     widget->Release();
                     widget = nullptr;
                     if (host) {
@@ -5061,8 +5391,9 @@ static DWORD WINAPI TileWorker(LPVOID param) {
                 lastStatus = status;
                 needFrame = true;
             }
+            if (tile->redraw.exchange(false)) needFrame = true;
             if (needFrame) {
-                DispatchToViews(BuildFrame(self, ++version, title, icon, customizable, appliedSize >= 0 ? appliedSize : tile->sizeWanted.load(),
+                DispatchToViews(BuildFrame(self, ++version, title, icon, svg, customizable, appliedSize >= 0 ? appliedSize : tile->sizeWanted.load(),
                                            widget ? lastTemplate : std::wstring(), lastData, status));
                 needFrame = false;
             }
@@ -5070,6 +5401,7 @@ static DWORD WINAPI TileWorker(LPVOID param) {
             HANDLE waits[2] = {g_stopEvent, tile->actionEvent};
             WaitForMultipleObjects(2, waits, FALSE, 1500);   // a click or a resize wakes this up immediately
         }
+        unsubscribe();
         if (widget) widget->Release();
         if (host) host->Release();
     }
@@ -5124,16 +5456,48 @@ static void Wire(FrameworkElement const& r) {
     tile->host = host;
     tile->owner = GetCurrentThreadId();
     tile->wired = true;
+    tile->active = true;
 
-    // the tile's height in grid cells decides the layout: 1 row = small, 2 rows = medium, 3 or more = large
-    int rows = Grid::GetRowSpan(r);
-    int want = rows >= 3 ? 2 : rows == 2 ? 1 : 0;
-    if (g_sizeOverride >= 0) want = g_sizeOverride;
-    tile->sizeWanted = want;
-    if (tile->actionEvent) SetEvent(tile->actionEvent);
+    auto refreshSize=[tile,root=make_weak(r)] {
+        auto el=root.get();
+        if(!el || !tile->wired) return;
+        int size=(Grid::GetRowSpan(el)>=3 || Grid::GetColumnSpan(el)>=3) ? 2 : Grid::GetRowSpan(el)>=2 ? 1 : 0;
+        tile->sizeWanted=g_sizeOverride>=0?g_sizeOverride:size;
+        tile->shownCard.clear();
+        tile->redraw=true;
+        if(tile->actionEvent) SetEvent(tile->actionEvent);
+    };
+    refreshSize();
+    host.SizeChanged([refreshSize](auto&&,auto&&){refreshSize();});
 
-    edit.Click([tile](auto&&, auto&&) { PostAction(*tile, kCustomizeVerb, L""); });
-    host.Loaded([tile](auto&&, auto&&) {
+    edit.Click([tile](auto&&, auto&&) {
+        std::lock_guard<std::mutex> lock(g_tilesLock);
+        bool opening = !tile->editing;
+        for (auto& other : g_tiles) {
+            if (!other->wired || other->owner != GetCurrentThreadId() || !other->editing) continue;
+            other->editing = false;
+            other->dismissedTemplate = other->currentTemplate;
+            if (!other->cancelAction.verb.empty())
+                PostAction(*other, other->cancelAction.verb, other->cancelAction.data);
+            other->shownCard.clear();
+            if (!other->normalCard.empty()) RenderInto(*other, other->normalCard);
+        }
+        if (opening) {
+            tile->editing = true;
+            tile->awaitingEditor = true;
+            tile->shownCard.clear();
+            PostAction(*tile, kCustomizeVerb, L"");
+        }
+    });
+    host.Unloaded([tile](auto const& sender, auto&&) {
+        if (!tile->host || tile->host != sender.template as<Border>()) return;
+        tile->active = false;
+        SetEvent(tile->actionEvent);
+    });
+    host.Loaded([tile](auto const& sender, auto&&) {
+        if (!tile->host || tile->host != sender.template as<Border>()) return;
+        tile->active = true;
+        SetEvent(tile->actionEvent);
         if (tile->latest) {
             std::shared_ptr<CardFrame> f = tile->latest;
             tile->latest = nullptr;
@@ -5146,6 +5510,28 @@ static void Wire(FrameworkElement const& r) {
         std::lock_guard<std::mutex> l(g_tilesLock);
         g_tiles.push_back(tile);
         tile->thread = CreateThread(nullptr, 0, TileWorker, tile.get(), 0, nullptr);
+    }
+}
+
+static void Detach(const std::wstring& key) {
+    std::lock_guard<std::mutex> lock(g_tilesLock);
+    for (auto& tile : g_tiles) {
+        if (tile->key != key || tile->owner != GetCurrentThreadId()) continue;
+        if (tile->editing && !tile->cancelAction.verb.empty())
+            PostAction(*tile, tile->cancelAction.verb, tile->cancelAction.data);
+        tile->editing = false;
+        tile->wired = false;
+        tile->active = false;
+        if (tile->rendered) {
+            tile->rendered->remove_Action(tile->actionToken);
+            tile->rendered->Release();
+            tile->rendered = nullptr;
+        }
+        tile->latest.reset();
+        tile->title=nullptr; tile->status=nullptr; tile->icon=nullptr;
+        tile->edit=nullptr; tile->host=nullptr;
+        if (tile->actionEvent) SetEvent(tile->actionEvent);
+        break;
     }
 }
 
@@ -5166,13 +5552,11 @@ static std::wstring XmlAttr(const std::wstring& s) {
 // key = widget id, title or "Provider|Title" (see the list in the log)
 static std::wstring TileXaml(const wchar_t* key) {
     return std::wstring(LR"X(<Border Tag=")X") + XmlAttr(key) +
-           LR"X(" CornerRadius="8" Background="#20888888" BorderBrush="#10000000" BorderThickness="1"><Grid><Border Name="CardHost" /><TextBlock Name="CardStatus" Text="Loading..." FontSize="12" Opacity="0.6" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12" /><Grid VerticalAlignment="Top" Margin="12,12,12,0" MinHeight="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Image Name="CardIcon" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center" /><TextBlock Name="CardTitle" Text="" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" /></StackPanel><Button Name="CardEdit" Grid.Column="1" Visibility="Collapsed" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="4" BorderThickness="0" Background="Transparent" FontFamily="Segoe Fluent Icons" FontSize="12" Content="&#xE70F;" /></Grid></Grid></Border>)X";
+           LR"X(" CornerRadius="8" Background="#20888888" BorderBrush="#10000000" BorderThickness="1"><Grid><Border Name="CardHost" /><TextBlock Name="CardStatus" Text="Loading..." FontSize="12" Opacity="0.6" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12" /><Grid VerticalAlignment="Top" Margin="12,12,12,0" MinHeight="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Image Name="CardIcon" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center" /><TextBlock Name="CardTitle" Text="" FontSize="13" VerticalAlignment="Center" /></StackPanel><Button Name="CardEdit" Grid.Column="1" Visibility="Collapsed" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="4" BorderThickness="0" Background="Transparent" FontFamily="Segoe Fluent Icons" FontSize="12" Content="&#xE70F;" /></Grid></Grid></Border>)X";
 }
 
-// kept so an existing table entry {..., cardhost::PhoneLinkWidget, cardhost::Wire} still works
-static std::wstring PhoneLinkWidget() {
-    return TileXaml(L"Microsoft.YourPhone_8wekyb3d8bbwe!App!!PhoneLinkApp!!PhoneLinkWidget");
-}
+static constexpr wchar_t kPhoneLinkId[] =
+    L"Microsoft.YourPhone_8wekyb3d8bbwe!App!!PhoneLinkApp!!PhoneLinkWidget";
 
 // ---- settings (everything machine specific is a setting, with working defaults) ----
 
@@ -5235,107 +5619,2609 @@ static void Stop() {
 
 }  // namespace cardhost
 
-// ---------- Widget table: row, column, row span, column span, builder, optional wire-up ----------
-struct Widget {
-    int row, col, row_span, col_span;
-    std::function<std::wstring()> build;
-    void (*wire)(FrameworkElement const&) = nullptr;   // runs on the UI thread right after the tile is created
+namespace lyrics {
+using namespace winrt::Windows::Data::Json;
+using namespace winrt::Windows::UI::Xaml::Media;
+using namespace winrt::Windows::UI::Xaml::Media::Imaging;
+
+struct Word { std::wstring text; double start, end; };
+struct Line { std::wstring text; double start, end; std::vector<Word> words; double vocalEnd = -1; bool marker = false, note = false; };
+struct Song { std::wstring uri, art; std::vector<Line> lines; bool synced; double duration; bool karaoke = false; };
+struct Face {
+    Windows::UI::Text::FontWeight weight{700};
+    Windows::UI::Text::FontStyle style = Windows::UI::Text::FontStyle::Normal;
+    Windows::UI::Text::FontStretch stretch = Windows::UI::Text::FontStretch::Normal;
 };
-static const Widget kWidgets[] = {
-    {0, 0, 1, 1, ProfileWidget, WireProfile},       {0, 1, 1, 2, MusicWidget, mediaw::Wire},                                                    {0, 3, 1, 1, WeatherWidget, weatherw::Wire},
-    {1, 0, 1, 1, NetWidget, sysstats::WireNet},     {1, 1, 1, 1, RamWidget, sysstats::WireRam},     {1, 2, 1, 1, ClockWidget},                  {1, 3, 1, 1, StopwatchWidget, WireStopwatch},
-    {2, 0, 1, 1, CpuWidget, sysstats::WireCpu},     {2, 1, 1, 1, GpuWidget, sysstats::WireGpu},     {2, 2, 1, 1, TimerWidget, WireTimer},       {2, 3, 1, 1, QuickLaunchWidget, WireQuickLaunch},
-    {3, 0, 1, 2, cardhost::PhoneLinkWidget, cardhost::Wire},                                        //{3, 2, 3, 2, cardhost::PhoneLinkWidget, cardhost::Wire},
-    //{4, 0, 2, 2, cardhost::PhoneLinkWidget, cardhost::Wire},
+struct Settings {
+    int port, forwardPort, previous, next, size, inactiveOpacity;
+    bool karaoke;
+    std::wstring family;
+    Face face;
 };
-
-// Extra Widgets
-// {0, 1, 1, 2, MusicWidget, mediaw::Wire},
-// {0, 1, 1, 2, cardhost::PhoneLinkWidget, cardhost::Wire},
-
-
-static Grid BuildRoot() {
-    Grid g;
-    g.Name(kRootName);
-    g.HorizontalAlignment(HorizontalAlignment::Left);
-    g.VerticalAlignment(VerticalAlignment::Top);
-    g.ColumnSpacing(kGap);
-    g.RowSpacing(kGap);
-    for (int i = 0; i < kCols; i++) {
-        ColumnDefinition d; d.Width(GridLength{kTile, GridUnitType::Pixel});
-        g.ColumnDefinitions().Append(d);
-    }
-    for (int i = 0; i < kRows; i++) {
-        RowDefinition d; d.Height(GridLength{kTile, GridUnitType::Pixel});
-        g.RowDefinitions().Append(d);
-    }
-    for (auto& w : kWidgets) {
-        try {
-            std::wstring x = w.build();
-            x.insert(x.find_first_of(L" >"), kNs);
-            auto el = Markup::XamlReader::Load(x).as<FrameworkElement>();
-            Grid::SetRow(el, w.row);
-            Grid::SetColumn(el, w.col);
-            Grid::SetRowSpan(el, w.row_span);
-            Grid::SetColumnSpan(el, w.col_span);
-            g.Children().Append(el);
-            if (w.wire) { try { w.wire(el); } catch (...) {} }
-        } catch (...) {}
-    }
-    return g;
+static Face ReadFace(IDWriteFont* font) {
+    return {{static_cast<uint16_t>(font->GetWeight())},
+            static_cast<Windows::UI::Text::FontStyle>(font->GetStyle()),
+            static_cast<Windows::UI::Text::FontStretch>(font->GetStretch())};
 }
 
-// ---------- Tree patching ----------
-struct Targets {
-    TextBlock header{nullptr};
-    GridView list{nullptr};
-    Border bg{nullptr};
-};
+static Face FontStyleOptions(std::wstring const& familyName, std::wstring const& selected) {
+    constexpr auto path = L"lyrics.style";
+    Wh_ClearDynamicSelectOptions(path);
+    com_ptr<IDWriteFactory> factory;
+    com_ptr<IDWriteFontCollection> collection;
+    UINT32 index;
+    BOOL found;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(factory.put()))) ||
+        FAILED(factory->GetSystemFontCollection(collection.put())) ||
+        FAILED(collection->FindFamilyName(familyName.c_str(),&index,&found)) || !found) return {};
+    com_ptr<IDWriteFontFamily> family;
+    if (FAILED(collection->GetFontFamily(index,family.put()))) return {};
+    Face result;
+    com_ptr<IDWriteFont> closest;
+    if (SUCCEEDED(family->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_BOLD,DWRITE_FONT_STRETCH_NORMAL,
+                                               DWRITE_FONT_STYLE_NORMAL,closest.put())))
+        result = ReadFace(closest.get());
+    for (UINT32 i=0;i<family->GetFontCount();++i) {
+        com_ptr<IDWriteFont> font;
+        com_ptr<IDWriteLocalizedStrings> names;
+        if (FAILED(family->GetFont(i,font.put())) || font->GetSimulations()!=DWRITE_FONT_SIMULATIONS_NONE ||
+            FAILED(font->GetFaceNames(names.put())) || !names->GetCount()) continue;
+        UINT32 locale=0, length;
+        if (FAILED(names->FindLocaleName(L"en-us",&locale,&found)) || !found) locale=0;
+        if (FAILED(names->GetStringLength(locale,&length))) continue;
+        std::wstring name(length+1,L'\0');
+        if (FAILED(names->GetString(locale,name.data(),length+1))) continue;
+        name.resize(length);
+        Wh_SetDynamicSelectOption(path,name.c_str(),name.c_str());
+        if (!_wcsicmp(name.c_str(),selected.c_str())) result=ReadFace(font.get());
+    }
+    return result;
+}
+static std::mutex lock;
+static Settings settings{};
+static std::shared_ptr<const Song> song;
+static std::wstring progressUri;
+static double position, correction;
+static ULONGLONG anchor;
+static bool playing;
+static std::atomic<bool> stopping{}, listening{};
+static std::thread receiver, forwarder;
+static std::condition_variable pending;
+static std::shared_ptr<const std::string> latestLyrics, latestProgress;
+static std::wstring lyricsUri;
+static bool relayDirty = false;
 
-static bool IsOurs(Border const& b) {
-    auto c = b.Child().try_as<FrameworkElement>();
-    return c && c.Name() == kRootName;
+static bool Forward(HINTERNET session, int port, PCWSTR path, const std::string& body) {
+    using sysstats::WinHttpHandle;
+    WinHttpHandle connection(WinHttpConnect(session,L"127.0.0.1",static_cast<INTERNET_PORT>(port),0));
+    if (!connection.h) return false;
+    WinHttpHandle request(WinHttpOpenRequest(connection.h,L"POST",path,nullptr,nullptr,nullptr,0));
+    if (!request.h) return false;
+    DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+    DWORD length = static_cast<DWORD>(body.size());
+    if (!WinHttpSetOption(request.h,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)) ||
+        !WinHttpSendRequest(request.h,L"Content-Type: application/json\r\nX-Lyrics-Relay: 1\r\n",-1L,
+                            const_cast<char*>(body.data()),length,length,0) ||
+        !WinHttpReceiveResponse(request.h,nullptr)) return false;
+    DWORD status = 0, bytes = sizeof(status);
+    return WinHttpQueryHeaders(request.h,WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                               nullptr,&status,&bytes,nullptr) && status>=200 && status<300;
 }
 
-static void Walk(DependencyObject o, Targets& t) {
-    if (auto fe = o.try_as<FrameworkElement>()) {
-        auto n = fe.Name();
-        if (n == L"TopLevelSuggestionsListHeaderText") t.header = fe.try_as<TextBlock>();
-        else if (n == L"RecommendedList") t.list = fe.try_as<GridView>();
-        else if (n == L"TopLevelSuggestionsBackground") {
-            t.bg = fe.try_as<Border>();
-            if (t.bg && IsOurs(t.bg)) return;
+// Keep one snapshot per endpoint. A slow or absent overlay cannot stall Spotify.
+static void RelayLoop() {
+    sysstats::WinHttpHandle session(WinHttpOpen(L"StartMenuLyrics",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+    if (!session.h) return;
+    WinHttpSetTimeouts(session.h,300,300,500,500);
+    std::shared_ptr<const std::string> delivered;
+    int destination = 0;
+    std::unique_lock guard(lock);
+    while (!stopping) {
+        pending.wait(guard,[]{return stopping || relayDirty;});
+        if (stopping) break;
+        relayDirty = false;
+        if (destination != settings.forwardPort) {
+            destination = settings.forwardPort;
+            delivered.reset();
+        }
+        if (!destination) continue;
+        auto lyrics = latestLyrics;
+        auto progress = latestProgress;
+        guard.unlock();
+        bool ok = true;
+        if (lyrics && lyrics != delivered) {
+            ok = Forward(session.h,destination,L"/lyrics",*lyrics);
+            if (ok) delivered = lyrics;
+        }
+        if (ok && progress && !stopping) ok = Forward(session.h,destination,L"/progress",*progress);
+        guard.lock();
+        if (!ok) {
+            delivered.reset();
+            pending.wait_for(guard,std::chrono::seconds(1),[&]{return stopping || settings.forwardPort!=destination;});
         }
     }
-    int count = Media::VisualTreeHelper::GetChildrenCount(o);
-    for (int i = 0; i < count; i++) Walk(Media::VisualTreeHelper::GetChild(o, i), t);
+}
+static std::mutex lifecycle;
+
+static void LoadSettings() {
+    Settings value;
+    value.port = Wh_GetIntSetting(L"lyrics.port");
+    if (value.port < 1024 || value.port > 65535) value.port = 15000;
+    value.forwardPort = Wh_GetIntSetting(L"lyrics.forwardPort");
+    if (value.forwardPort<1024 || value.forwardPort>65535 || value.forwardPort==value.port) value.forwardPort=0;
+    value.previous = std::clamp(Wh_GetIntSetting(L"lyrics.previous"), 0, 10);
+    value.next = std::clamp(Wh_GetIntSetting(L"lyrics.next"), 0, 10);
+    value.size = std::clamp(Wh_GetIntSetting(L"lyrics.size"), 8, 72);
+    value.karaoke = Wh_GetIntSetting(L"lyrics.karaoke") != 0;
+    value.family = sysstats::ReadStringSetting(L"lyrics.family");
+    if (value.family.empty()) value.family = L"Segoe UI";
+    value.face = FontStyleOptions(value.family,sysstats::ReadStringSetting(L"lyrics.style"));
+    value.inactiveOpacity = std::clamp(Wh_GetIntSetting(L"lyrics.inactiveOpacity"),0,100);
+    std::lock_guard guard(lock);
+    if (settings.port != value.port) {
+        song.reset(); anchor = 0; latestLyrics.reset(); latestProgress.reset();
+    }
+    if (settings.forwardPort != value.forwardPort) {
+        relayDirty = true;
+        pending.notify_one();
+    }
+    settings = std::move(value);
 }
 
-// static void Dump(DependencyObject o, int d) {
-//     if (auto fe = o.try_as<FrameworkElement>()) {
-//         if (fe.Name() == kRootName || fe.ActualWidth() == 0 || fe.Visibility() == Visibility::Collapsed) return;
-//         if (!fe.Name().empty()) {
-//             auto cls = std::wstring(get_class_name(fe));
-//             cls = cls.substr(cls.rfind(L'.') + 1);
-//             auto y = fe.TransformToVisual(nullptr).TransformPoint({0, 0}).Y;
-//             auto m = fe.Margin();
-//             if(y > 480) {
-//                 Wh_Log(L"%d %ls#%ls y=%.0f %.0fx%.0f m=%.0f,%.0f,%.0f,%.0f", d, cls.c_str(), fe.Name().c_str(),
-//                    y, fe.ActualWidth(), fe.ActualHeight(), m.Left, m.Top, m.Right, m.Bottom);
-//             }
-            
-//         }
-//     }
-//     int n = Media::VisualTreeHelper::GetChildrenCount(o);
-//     for (int i = 0; i < n; i++) Dump(Media::VisualTreeHelper::GetChild(o, i), d + 1);
-// }
+static double PlaybackPosition(ULONGLONG clock) {
+    if (!playing) return position;
+    double elapsed = double(clock-anchor);
+    // Repay small packet timing errors gradually; keep the playhead moving forward.
+    return position + elapsed + std::clamp(correction,-elapsed*.18,elapsed*.18);
+}
+// Estimate timing only for synced lines without provider word timestamps.
+static void EstimateWordTimes(Line& line, double nextStart) {
+    if (line.marker || !line.words.empty() || line.text.empty()) return;
+    double end = line.end > line.start ? line.end : nextStart;
+    if (nextStart > line.start) end = std::min(end,nextStart);
+    if (end <= line.start) return;
+    double step = (end-line.start)/line.text.size();
+    size_t begin = 0;
+    while (begin < line.text.size()) {
+        size_t stop = begin+1;
+        while (stop < line.text.size() && !iswspace(line.text[stop])) ++stop;
+        while (stop < line.text.size() && iswspace(line.text[stop])) ++stop;
+        line.words.push_back({line.text.substr(begin,stop-begin),line.start+begin*step,line.start+stop*step});
+        begin = stop;
+    }
+}
+static bool Receive(std::string const& path, std::string const& body, int port) {
+    auto obj = JsonObject::Parse(winrt::to_hstring(body));
+    std::wstring uri;
+    auto trackUri = obj.GetNamedValue(L"trackUri",nullptr);
+    if (trackUri && trackUri.ValueType() == JsonValueType::String) uri = trackUri.GetString();
+    if (obj.GetNamedString(L"source", L"") != L"ivlyrics") return false;
+    if (!uri.empty() && !uri.starts_with(L"spotify:")) return false;
+    if (path == "/progress") {
+        double pos = obj.GetNamedNumber(L"position");
+        bool play = obj.GetNamedBoolean(L"isPlaying");
+        std::lock_guard guard(lock);
+        if (settings.port != port) return false;
+        auto clock = GetTickCount64();
+        double predicted = anchor ? PlaybackPosition(clock) : pos;
+        bool continuous = anchor && playing && play && uri==progressUri && std::abs(predicted-pos)<350;
+        position = continuous ? predicted : pos;
+        correction = pos-position;
+        progressUri = uri;
+        playing = play;
+        anchor = clock;
+        return true;
+    }
+    auto data = std::make_shared<Song>();
+    data->uri = uri;
+    auto track = obj.GetNamedObject(L"track");
+    auto art = track.GetNamedValue(L"albumArt", nullptr);
+    if (art && art.ValueType() == JsonValueType::String) data->art = art.GetString();
+    data->duration = track.GetNamedNumber(L"duration",0);
+    data->synced = obj.GetNamedBoolean(L"isSynced", true);
+    for (auto item : obj.GetNamedArray(L"lyrics")) {
+        auto row = item.GetObject();
+        Line line{std::wstring(row.GetNamedString(L"text", L"")), row.GetNamedNumber(L"startTime",0), -1, {}};
+        auto end = row.GetNamedValue(L"endTime", nullptr);
+        if (end && end.ValueType() == JsonValueType::Number) line.end = end.GetNumber();
+        if (auto vocals = row.GetNamedObject(L"vocals", nullptr)) {
+            if (auto backing = vocals.GetNamedArray(L"background",nullptr))
+                for (auto part : backing)
+                    if (auto syllables = part.GetObject().GetNamedArray(L"syllables",nullptr))
+                        for (auto syllable : syllables)
+                            line.vocalEnd = std::max(line.vocalEnd,syllable.GetObject().GetNamedNumber(L"endTime",-1));
+            row = vocals.GetNamedObject(L"lead", row);
+        }
+        if (auto words = row.GetNamedArray(L"syllables", nullptr))
+            for (auto value : words) {
+                auto w = value.GetObject();
+                line.words.push_back({std::wstring(w.GetNamedString(L"text")), w.GetNamedNumber(L"startTime"), w.GetNamedNumber(L"endTime")});
+            }
+        for (auto const& w : line.words) line.vocalEnd = std::max(line.vocalEnd,w.end);
+        data->karaoke |= line.vocalEnd >= 0;
+        if (line.vocalEnd < 0) line.vocalEnd = line.end;
+        line.end = std::max(line.end,line.vocalEnd);
+        auto marker = line.text.find_first_not_of(L" \t\r\n\u00a0\u200b\u200e\u200f\ufeff");
+        line.note = marker != std::wstring::npos && line.text.find_first_of(L"\u2669\u266a\u266b\u266c\u266d\u266e\u266f\U0001f3b5\U0001f3b6") != std::wstring::npos &&
+            line.text.find_first_not_of(L" \t\r\n\u00a0\u200b\ufe0f\u2669\u266a\u266b\u266c\u266d\u266e\u266f\U0001f3b5\U0001f3b6()[]-.,") == std::wstring::npos;
+        line.marker = marker == std::wstring::npos || line.note;
+        data->lines.push_back(std::move(line));
+    }
+    std::stable_sort(data->lines.begin(), data->lines.end(), [](auto& a, auto& b){ return a.start < b.start; });
+    if (data->synced) {
+        for (size_t i=0; i<data->lines.size(); ++i) {
+            double next = i+1<data->lines.size() ? data->lines[i+1].start : data->duration;
+            EstimateWordTimes(data->lines[i],next);
+        }
+    }
+    double latestEnd = -1;
+    for (auto& line : data->lines) {
+        latestEnd = std::max(latestEnd,line.vocalEnd);
+        line.vocalEnd = latestEnd;
+    }
+    std::lock_guard guard(lock);
+    if (settings.port != port) return false;
+    song = std::move(data);
+    return true;
+}
 
+// One bounded HTTP request per connection. Only Spotify's origin can submit browser requests.
+static void Serve(SOCKET client, int port) {
+    DWORD timeout = 700;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (char*)&timeout, sizeof(timeout));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (char*)&timeout, sizeof(timeout));
+    std::string request;
+    char chunk[8192];
+    auto read = [&] {
+        int n = recv(client, chunk, sizeof(chunk), 0);
+        if (n <= 0 || stopping) return false;
+        request.append(chunk, n);
+        return true;
+    };
+    size_t split;
+    while ((split = request.find("\r\n\r\n")) == std::string::npos)
+        if (request.size() > 16384 || !read()) return;
+    std::istringstream headers(request.substr(0,split));
+    std::string first, method, path, header, origin;
+    std::getline(headers, first);
+    std::istringstream(first) >> method >> path;
+    size_t length = 0;
+    while (std::getline(headers, header)) {
+        if (header.ends_with('\r')) header.pop_back();
+        auto colon = header.find(':');
+        if (colon == std::string::npos) continue;
+        auto key = header.substr(0,colon);
+        std::transform(key.begin(),key.end(),key.begin(), [](unsigned char c){return std::tolower(c);});
+        auto val = header.substr(colon+1);
+        val.erase(0,val.find_first_not_of(" \t"));
+        if (key == "x-lyrics-relay") return;
+        if (key == "origin") origin = val;
+        if (key == "content-length") length = std::stoull(val);
+    }
+    bool ok = (origin.empty() || origin == "https://xpui.app.spotify.com" || origin == "https://open.spotify.com") &&
+              (path == "/lyrics" || path == "/progress");
+    if (ok && method == "POST") {
+        if (length > 4*1024*1024) return;
+        while (request.size()-split-4 < length) if (!read()) return;
+        auto body = std::make_shared<const std::string>(request.substr(split+4,length));
+        ok = Receive(path,*body,port);
+        if (ok) {
+            std::lock_guard guard(lock);
+            if (port == settings.port) {
+                if (path == "/lyrics") {
+                    latestLyrics = body;
+                    lyricsUri = song ? song->uri : L"";
+                    if (lyricsUri != progressUri) latestProgress.reset();
+                } else {
+                    latestProgress = body;
+                    if (lyricsUri != progressUri) latestLyrics.reset();
+                }
+                if (settings.forwardPort) {
+                    relayDirty = true;
+                    pending.notify_one();
+                }
+            }
+        }
+    } else ok = ok && (method == "OPTIONS" || (method == "GET" && path == "/progress"));
+    std::string reply = ok ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n";
+    reply += "Access-Control-Allow-Origin: " + (origin.empty() ? std::string("https://xpui.app.spotify.com") : ok ? origin : "null") +
+        "\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"protocol\":1}";
+    send(client,reply.data(),(int)reply.size(),0);
+}
+static void Listen() {
+    WSADATA startup;
+    if (WSAStartup(MAKEWORD(2,2), &startup)) return;
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    while (!stopping) {
+        int port;
+        { std::lock_guard guard(lock); port = settings.port; }
+        SOCKET server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = htons((u_short)port);
+        BOOL exclusive = TRUE;
+        setsockopt(server,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(char*)&exclusive,sizeof(exclusive));
+        listening = bind(server,(sockaddr*)&address,sizeof(address)) == 0 && listen(server,8) == 0;
+        while (listening && !stopping) {
+            { std::lock_guard guard(lock); if (port != settings.port) break; }
+            fd_set pending; FD_ZERO(&pending); FD_SET(server,&pending);
+            timeval wait{0,250000};
+            int ready = select(0,&pending,nullptr,nullptr,&wait);
+            if (ready < 0) break;
+            if (!ready) continue;
+            SOCKET client = accept(server,nullptr,nullptr);
+            if (client != INVALID_SOCKET) {
+                try { Serve(client,port); } catch (...) {}
+                closesocket(client);
+            }
+        }
+        listening = false;
+        if (server != INVALID_SOCKET) closesocket(server);
+        if (!stopping) Sleep(500);
+    }
+    winrt::uninit_apartment();
+    WSACleanup();
+}
+static void Stop() {
+    std::lock_guard guard(lifecycle);
+    { std::lock_guard guard(lock); stopping = true; }
+    pending.notify_all();
+    if (receiver.joinable()) receiver.join();
+    if (forwarder.joinable()) forwarder.join();
+}
+
+static std::wstring Build() {
+    return std::wstring(L"<Grid>") + AlbumBackdrop() +
+        LR"(<Canvas Name="LyricLines" Margin="10,4" IsHitTestVisible="False"/></Grid>)";
+}
+
+using namespace winrt::Windows::UI::Xaml::Documents;
+
+struct Segment {
+    Grid host;
+    TextBlock base, ink;
+    CompositeTransform bounce;
+    double lastBounce = 0, lastFill = -1;
+    RectangleGeometry mask;
+    double start, end;
+    bool rtl;
+
+};
+struct Row {
+    Grid host;
+    UIElement lyric{nullptr};
+    std::vector<Segment> segments;
+    std::vector<Border> dots;
+    double y = 0, emphasis = 0, opacity = 1, paintedEmphasis = -1;
+    std::optional<double> exitY;
+    bool placed = false;
+};
+static TextBlock Label(std::wstring const& text, Settings const& cfg, bool light) {
+    TextBlock b;
+    auto shade = light ? 26 : 255;
+    b.Foreground(mediaw::MakeBrush(255,shade,shade,shade));
+    b.FontFamily(FontFamily(cfg.family)); b.FontSize(cfg.size);
+    b.FontWeight(cfg.face.weight); b.FontStyle(cfg.face.style); b.FontStretch(cfg.face.stretch);
+    b.TextWrapping(TextWrapping::Wrap); b.TextAlignment(TextAlignment::Center); b.Text(text);
+    return b;
+}
+static std::vector<int> LetterBoundaries(std::wstring const& text) {
+    int length = static_cast<int>(text.size());
+    std::vector<int> boundaries{0};
+    std::vector<SCRIPT_ITEM> items(length+2);
+    std::vector<SCRIPT_LOGATTR> stops(length);
+    int count = 0;
+    if (SUCCEEDED(ScriptItemize(text.data(),length,length+1,nullptr,nullptr,items.data(),&count))) {
+        for (int i=0; i<count; ++i) {
+            int from = items[i].iCharPos, to = items[i+1].iCharPos;
+            if (FAILED(ScriptBreak(text.data()+from,to-from,&items[i].a,stops.data()+from))) continue;
+            for (int j=std::max(1,from); j<to; ++j)
+                if (stops[j].fCharStop && !IS_LOW_SURROGATE(text[j])) boundaries.push_back(j);
+        }
+    }
+    boundaries.push_back(length);
+    return boundaries;
+}
+static void MakeLine(Row& row, Line const& line, Settings const& cfg, bool light, bool synced) {
+    if (!cfg.karaoke || !synced || line.words.empty()) {
+        row.lyric = Label(line.text,cfg,light);
+    } else {
+        RichTextBlock text;
+        text.TextAlignment(TextAlignment::Center);
+        text.FontSize(cfg.size); text.FontFamily(FontFamily(cfg.family));
+        text.FontWeight(cfg.face.weight); text.FontStyle(cfg.face.style); text.FontStretch(cfg.face.stretch);
+        text.IsTextSelectionEnabled(false);
+        Paragraph paragraph;
+        size_t cursor = 0;
+        auto appendSpace = [&](std::wstring const& space) {
+            if (space.empty()) return;
+            Run separator;
+            separator.Text(space);
+            paragraph.Inlines().Append(separator);
+        };
+        for (size_t i=0;i<line.words.size();++i) {
+            auto& w = line.words[i];
+            if (w.text.empty()) continue;
+            size_t first = 0, last = w.text.size();
+            while (first < last && iswspace(w.text[first])) ++first;
+            while (last > first && iswspace(w.text[last-1])) --last;
+            if (first == last) {
+                if (line.text.compare(cursor,first,w.text) == 0) cursor += first;
+                appendSpace(w.text);
+                continue;
+            }
+            std::wstring display = w.text.substr(first,last-first);
+            std::wstring leading = w.text.substr(0,first);
+            size_t match = cursor;
+            while (match < line.text.size() && iswspace(line.text[match])) ++match;
+            if (line.text.compare(match,display.size(),display) == 0) {
+                if (match > cursor) leading = line.text.substr(cursor,match-cursor);
+                cursor = match+display.size();
+            }
+            // Let the paragraph measure and wrap spaces between inline word visuals.
+            appendSpace(leading);
+            auto trailing = w.text.substr(last);
+            if (line.text.compare(cursor,trailing.size(),trailing) == 0) cursor += trailing.size();
+            // One inline per timed unit keeps wrapping at word boundaries.
+            // Uniscribe caret stops keep combining marks with their base letter.
+            auto boundaries = LetterBoundaries(display);
+            StackPanel word;
+            word.Orientation(Orientation::Horizontal);
+            WORD direction{};
+            GetStringTypeW(CT_CTYPE2,display.c_str(),1,&direction);
+            bool rtl = direction == C2_RIGHTTOLEFT;
+            if (rtl) word.FlowDirection(FlowDirection::RightToLeft);
+            double step = std::max(1., w.end-w.start)/(boundaries.size()-1);
+            for (size_t j=1; j<boundaries.size(); ++j) {
+                auto letter = display.substr(boundaries[j-1],boundaries[j]-boundaries[j-1]);
+                Segment segment{};
+                segment.start = w.start+(j-1)*step;
+                segment.end = w.start+j*step;
+                segment.rtl = rtl;
+                segment.base = Label(letter,cfg,light);
+                segment.ink = Label(letter,cfg,light);
+                segment.ink.Clip(segment.mask);
+                segment.host.RenderTransformOrigin({.5,.8});
+                segment.host.RenderTransform(segment.bounce);
+                segment.host.Children().Append(segment.base);
+                segment.host.Children().Append(segment.ink);
+                word.Children().Append(segment.host);
+                row.segments.push_back(std::move(segment));
+            }
+            InlineUIContainer span;
+            span.Child(word);
+            paragraph.Inlines().Append(span);
+            appendSpace(trailing);
+        }
+        text.Blocks().Append(paragraph);
+        row.lyric = text;
+    }
+    row.host.Children().Append(row.lyric);
+}
+
+static void MakeWave(Row& row, Settings const& cfg, bool light) {
+    StackPanel wave; wave.Orientation(Orientation::Horizontal);
+    wave.HorizontalAlignment(HorizontalAlignment::Center); wave.VerticalAlignment(VerticalAlignment::Center);
+    wave.Spacing(cfg.size*.1); row.host.MinHeight(cfg.size*1.35);
+    for (int i=0;i<5;++i) {
+        Border dot; double size = cfg.size*.14;
+        dot.Width(size); dot.Height(size); dot.CornerRadius({size,size,size,size});
+        dot.Background(light ? mediaw::MakeBrush(255,26,26,26) : mediaw::MakeBrush(255,255,255,255));
+        dot.RenderTransformOrigin({.5,.5}); dot.RenderTransform(CompositeTransform());
+        wave.Children().Append(dot); row.dots.push_back(dot);
+    }
+    row.host.Children().Append(wave);
+}
+
+static bool IsLyricGap(double now, double end, double next) {
+    return end >= 0 && now >= end && now < next && next-end > 500;
+}
+
+static double SmoothMotion(double phase) {
+    double t = std::clamp(phase, 0., 1.);
+    return t*t*(3.-2.*t);
+}
+
+static double LetterJump(double elapsed, double duration) {
+    // The fill follows the exact timestamp. Give even short glyphs a visible arc.
+    double rise = std::clamp(duration*.65, 65., 145.);
+    double peak = std::max(rise, duration*.72);
+    if (elapsed < rise) return SmoothMotion(elapsed/rise);
+    if (elapsed < peak) return 1.;
+    return 1.-SmoothMotion((elapsed-peak)/165.);
+}
+
+static void BounceLetter(Segment& seg, double now, double size, double emphasis) {
+    double strength = LetterJump(now-seg.start,seg.end-seg.start)*emphasis;
+    if (strength == seg.lastBounce) return;
+    seg.lastBounce = strength;
+    seg.bounce.TranslateY(-size*.22*strength);
+    seg.bounce.ScaleX(1.+.065*strength);
+    seg.bounce.ScaleY(1.+.12*strength);
+}
+static void Paint(Row& row, double now, ULONGLONG clock, double size) {
+    for (auto& seg : row.segments) {
+        double t = std::clamp((now-seg.start)/std::max(1.,seg.end-seg.start),0.,1.);
+        BounceLetter(seg,now,size,row.emphasis);
+        if (seg.lastFill == t) continue;
+        double width = seg.host.ActualWidth();
+        if (width <= 0 || seg.host.ActualHeight() <= 0) continue;
+        seg.lastFill = t;
+        double fill = width*t;
+        seg.mask.Rect({float(seg.rtl ? width-fill : 0),0,float(fill),float(seg.host.ActualHeight())});
+    }
+    for (size_t i=0;i<row.dots.size();++i) {
+        auto& dot = row.dots[i];
+        double wave = .5-.5*std::cos(6.2831853*((clock%790)/790.-i*.1));
+        auto transform = dot.RenderTransform().as<CompositeTransform>();
+        transform.TranslateY(size*(.15-.3*wave));
+        transform.ScaleX(.7+.3*wave); transform.ScaleY(.7+.3*wave);
+        dot.Opacity(.38+.62*wave);
+    }
+}
+
+static void Wire(FrameworkElement const& root) {
+    { std::lock_guard guard(lifecycle);
+      if (!stopping && !receiver.joinable()) {
+          forwarder = std::thread(RelayLoop);
+          receiver = std::thread(Listen);
+      }
+    }
+    const bool embedded = static_cast<bool>(root.FindName(L"MusicArt"));
+    DispatcherTimer timer; timer.Interval(std::chrono::milliseconds(16));
+    auto weak = winrt::make_weak(root);
+    timer.Tick([weak, embedded, rows=std::map<int,Row>(), lastSong=std::shared_ptr<const Song>(),
+                signature=std::wstring(), lastArt=std::wstring(), lastLight=-1, previousActive=-3, previousPosition=0., tick=ULONGLONG{}]
+               (auto const&, auto const&) mutable {
+        try {
+            auto root = weak.get(); if (!root || !root.IsLoaded()) return;
+            Settings cfg; std::shared_ptr<const Song> current;
+            double now = 0; bool play = false;
+            ULONGLONG clock;
+            { std::lock_guard guard(lock); clock=GetTickCount64(); cfg=settings;
+              if (song && anchor && clock >= anchor && clock-anchor < 8000 && progressUri == song->uri) {
+                  current=song; play=playing; now=PlaybackPosition(clock);
+              }
+            }
+            bool light = root.ActualTheme()==ElementTheme::Light;
+            auto panel = Get<Canvas>(root,L"LyricLines");
+            double width=panel.ActualWidth(), height=panel.ActualHeight();
+            if (width<=0 || height<=0) return;
+            if (embedded) {
+                cfg.previous = cfg.next = 1;
+                cfg.size = std::min(cfg.size, 16);
+            }
+            std::wstring art=current ? current->art : L"";
+            if (!art.starts_with(L"https://i.scdn.co/") && !art.starts_with(L"https://image-cdn-ak.spotifycdn.com/")) art.clear();
+            if (!embedded && (light!=lastLight || art!=lastArt)) {
+                auto bg=Get<Border>(root,L"MusicBg");
+                if (art.empty()) bg.Background(light ? mediaw::MakeBrush(255,243,243,243) : mediaw::MakeBrush(255,43,43,43));
+                else {
+                    BitmapImage image; image.DecodePixelType(DecodePixelType::Logical); image.DecodePixelWidth(24);
+                    image.UriSource(Windows::Foundation::Uri(art));
+                    ImageBrush brush; brush.ImageSource(image); brush.Stretch(Stretch::UniformToFill); bg.Background(brush);
+                }
+                Get<Border>(root,L"MusicBgTint").Background(light ? mediaw::MakeBrush(art.empty()?0:0xB0,255,255,255)
+                                                                   : mediaw::MakeBrush(art.empty()?0:0x99,0,0,0));
+                lastArt=art; lastLight=light;
+            }
+            std::wostringstream key; key<<cfg.family<<L','<<cfg.face.weight.Weight<<L','<<int(cfg.face.style)<<L','<<int(cfg.face.stretch)<<L','<<cfg.size<<L','<<cfg.karaoke<<L','<<light;
+            if (current!=lastSong || key.str()!=signature) {
+                panel.Children().Clear(); rows.clear(); signature=key.str(); lastSong=current; tick=0;
+            }
+            RectangleGeometry clip=panel.Clip() ? panel.Clip() : RectangleGeometry();
+            clip.Rect({0,0,float(width),float(height)}); if (!panel.Clip()) panel.Clip(clip);
+            int count=current ? int(current->lines.size()) : 0;
+            int index=-1; bool gap=false, idle=!play || !count;
+            if (!idle) {
+                auto& lines=current->lines;
+                index=current->synced ? int(std::upper_bound(lines.begin(),lines.end(),now,
+                    [](double t,Line const& l){return t<l.start;})-lines.begin())-1 : 0;
+                double next=index+1<count ? lines[index+1].start : current->duration;
+                double end=index<0 ? 0 : lines[index].end;
+                bool marker = index>=0 && lines[index].marker;
+                if (index<0 || marker) {
+                    double start = marker ? lines[index].start : 0.;
+                    if (next<=start && marker) next=lines[index].end;
+                    gap=current->synced && (marker && lines[index].note ?
+                        now>=start && now<next : IsLyricGap(now,start,next));
+                } else if (current->synced && current->karaoke && lines[index].vocalEnd>=0 &&
+                           (index+1==count || !lines[index+1].marker)) {
+                    gap=IsLyricGap(now,lines[index].vocalEnd+2500.,next);
+                }
+                idle=(index<0 && !gap) || (index+1==count && !gap &&
+                     (next>0 ? now>=next : end>=0 && now>=end));
+            }
+            // Even keys are lyric lines. An odd key is the break immediately after its line.
+            constexpr int waiting=-3;
+            int active=idle ? waiting : index*2+(gap?1:0);
+            std::vector<int> visible;
+            if (idle) visible.push_back(waiting);
+            else {
+                int first=std::max(0,index-cfg.previous+(gap?1:0));
+                for(int i=first;i<count && i<=index+cfg.next;++i) visible.push_back(i*2);
+                if(gap) visible.insert(std::lower_bound(visible.begin(),visible.end(),active),active);
+            }
+            bool scroll = tick && !idle && previousActive!=waiting && active!=previousActive;
+            bool forward = active>previousActive;
+            // Restrict the extra fading slot to adjacent rows during continuous playback.
+            bool autoPush = scroll && forward && active-previousActive<=2 &&
+                std::abs((now-previousPosition)-double(clock-tick))<100.;
+            previousPosition=now;
+            previousActive=active;
+            double blend=tick ? 1-std::exp(-double(clock-tick)/145.) : 1;
+            tick=clock;
+            int extraTopLine = visible.front() - (visible.front()%2 ? 1 : 2);
+            constexpr double rowSpacing = 3.;
+            double y=0, center=0;
+            std::map<int,double> positions;
+            for(int id:visible) {
+                auto [it,added]=rows.try_emplace(id); auto& row=it->second;
+                if(added) {
+                    if(id==waiting) {
+                        auto label=Label(L"Waiting",cfg,light); label.FontSize(10); label.Opacity(.65);
+                        row.host.Children().Append(label);
+                    } else if(id%2) MakeWave(row,cfg,light);
+                    else MakeLine(row,current->lines[id/2],cfg,light,current->synced);
+                    panel.Children().Append(row.host);
+                }
+                row.host.Width(width); row.host.Measure({float(width),100000});
+                double h=row.host.DesiredSize().Height;
+                positions[id]=y; if(id==active) center=y+h*.5; y+=h+rowSpacing;
+            }
+            for(auto it=rows.begin();it!=rows.end();) {
+                int id=it->first; auto& row=it->second;
+                bool shown=positions.contains(id);
+                double target=shown ? positions[id]+height*.5-center : id<active ? -row.host.DesiredSize().Height-4 : height+4;
+                bool wave = !row.dots.empty();
+                double stride = row.host.DesiredSize().Height + rowSpacing;
+                if (shown) row.exitY.reset();
+                else if (autoPush && row.lyric && id==extraTopLine && !row.exitY)
+                    row.exitY = row.y-stride;
+                if (row.exitY) target = *row.exitY;
+                if (wave && !shown) target = row.y;
+                bool finished = wave ? row.emphasis < .005 : idle || id==waiting || (row.opacity<.005 && std::abs(row.y-target)<1);
+                if (autoPush && row.exitY && id<extraTopLine) finished=true;
+                if(!shown && finished) {
+                    uint32_t at; if(panel.Children().IndexOf(row.host,at)) panel.Children().RemoveAt(at);
+                    it=rows.erase(it); continue;
+                }
+                double emphasis=id==active ? 1. : 0.;
+                if(!row.placed) {
+                    bool entering = scroll && row.lyric;
+                    row.y = target;
+                    if (entering) row.y = autoPush ? target+stride :
+                        (forward ? height+4 : -row.host.DesiredSize().Height-4);
+                    row.opacity = entering ? 0. : 1.;
+                    row.emphasis=blend==1 ? emphasis : 0.; row.placed=true;
+                }
+                row.y+=(target-row.y)*blend; row.emphasis+=(emphasis-row.emphasis)*blend;
+                Canvas::SetTop(row.host,row.y);
+                if(row.lyric) {
+                    row.opacity += ((shown ? 1. : 0.)-row.opacity)*blend;
+                    row.host.Opacity(row.opacity*std::lerp(cfg.inactiveOpacity/100.,1.,row.emphasis));
+                    if (row.emphasis < .005) row.emphasis = 0;
+                    if (row.emphasis > .995) row.emphasis = 1;
+                    if (row.paintedEmphasis != row.emphasis) {
+                        row.paintedEmphasis = row.emphasis;
+                        for (auto& segment : row.segments) {
+                            if (row.emphasis <= .01 && segment.lastBounce != 0) BounceLetter(segment,now,cfg.size,0);
+                            segment.base.Opacity(1.-.48*row.emphasis);
+                            segment.ink.Opacity(row.emphasis);
+                        }
+                    }
+                }
+                if(!row.dots.empty()) row.host.Opacity(row.emphasis);
+                if(wave || id==active || row.emphasis>.01) Paint(row,now,clock,cfg.size);
+                ++it;
+            }
+        } catch (...) {}
+    });
+    root.Loaded([timer](auto&&,auto&&){timer.Start();});
+    root.Unloaded([timer](auto&&,auto&&){timer.Stop();});
+    if(root.IsLoaded()) timer.Start();
+}
+} // namespace lyrics
+// Direct actions used by the Quick Toggle tile. Queries run off the XAML thread.
+namespace quicktoggle {
+enum Action { Wifi, Bluetooth, Output, Night, Flight, Theme, Power, Bin, Mute, Count };
+const wchar_t* const names[] = {L"Wi-Fi", L"Bluetooth", L"Audio output", L"Night light",
+                                L"Airplane", L"Dark mode", L"Power plan", L"Recycle Bin", L"Mute"};
+const wchar_t* const icons[] = {L"\uE701",L"\uE702",L"\uE767",L"\uE706",L"\uE709",L"\uE708",L"\uE945",L"\uE74D",L"\uE74F"};
+struct State { bool active; std::wstring detail; bool enabled = true; };
+
+static State RadioAction(Action a, bool change) {
+    using namespace Windows::Devices::Radios;
+    auto kind = a == Wifi ? RadioKind::WiFi : RadioKind::Bluetooth;
+    std::vector<Radio> devices;
+    bool on = false;
+    for (auto radio : Radio::GetRadiosAsync().get()) {
+        if (radio.Kind() != kind || radio.State() == RadioState::Disabled ||
+            radio.State() == RadioState::Unknown) continue;
+        devices.push_back(radio);
+        on |= radio.State() == RadioState::On;
+    }
+    if (devices.empty()) return {false,L"Unavailable",false};
+    if (change) {
+        for (auto& radio : devices)
+            if (radio.SetStateAsync(on ? RadioState::Off : RadioState::On).get() != RadioAccessStatus::Allowed)
+                throw hresult_access_denied();
+        on = !on;
+    }
+    return {on,on ? L"On" : L"Off"};
+}
+
+// Private Windows interfaces. Request the specific interface version before calling it.
+struct RadioManager : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Supported(DWORD*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Instances(IUnknown**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetState(int*,int*,DWORD*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetState(int) = 0;
+};
+static State Airplane(bool change) {
+    com_ptr<RadioManager> manager;
+    check_hresult(CoCreateInstance(guid(L"{581333F6-28DB-41BE-BC7A-FF201F12F3F6}"),nullptr,CLSCTX_LOCAL_SERVER,
+        guid(L"{DB3AFBFB-08E6-46C6-AA70-BF9A34C30AB7}"),manager.put_void()));
+    int radios, switchState; DWORD reason;
+    check_hresult(manager->GetState(&radios,&switchState,&reason));
+    if (change) { radios = !radios; check_hresult(manager->SetState(radios)); }
+    return {!radios,radios ? L"Off" : L"On"};
+}
+struct AudioPolicy : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(LPCWSTR, ERole) = 0;
+};
+static std::wstring DeviceId(IMMDevice* device) {
+    LPWSTR id = nullptr;
+    check_hresult(device->GetId(&id));
+    std::wstring value(id); CoTaskMemFree(id); return value;
+}
+static State Audio(bool change) {
+    com_ptr<IMMDeviceEnumerator> enumerator;
+    check_hresult(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(enumerator.put())));
+    com_ptr<IMMDevice> current;
+    check_hresult(enumerator->GetDefaultAudioEndpoint(eRender,eConsole,current.put()));
+    com_ptr<IMMDeviceCollection> devices;
+    check_hresult(enumerator->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,devices.put()));
+    UINT count; check_hresult(devices->GetCount(&count));
+    if (change && count > 1) {
+        auto currentId = DeviceId(current.get());
+        for (UINT i=0;i<count;++i) {
+            com_ptr<IMMDevice> device;
+            check_hresult(devices->Item(i,device.put()));
+            if (DeviceId(device.get()) != currentId) continue;
+            current = nullptr;
+            check_hresult(devices->Item((i+1)%count,current.put()));
+            auto id = DeviceId(current.get());
+            com_ptr<AudioPolicy> policy;
+            check_hresult(CoCreateInstance(guid(L"{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}"),nullptr,
+                CLSCTX_ALL,guid(L"{F8679F50-850A-41CF-9C72-430F290290C8}"),policy.put_void()));
+            for (auto role : {eConsole,eMultimedia,eCommunications})
+                check_hresult(policy->SetDefaultEndpoint(id.c_str(),role));
+            break;
+        }
+    }
+    com_ptr<IPropertyStore> properties;
+    check_hresult(current->OpenPropertyStore(STGM_READ,properties.put()));
+    PROPVARIANT value{};
+    check_hresult(properties->GetValue(PKEY_Device_FriendlyName,&value));
+    std::wstring name = value.vt == VT_LPWSTR ? value.pwszVal : L"Audio output";
+    PropVariantClear(&value);
+    return {false,name,count > 1};
+}
+static State Plan(bool change) {
+    GUID* scheme = nullptr;
+    check_win32(PowerGetActiveScheme(nullptr,&scheme));
+    GUID current = *scheme; LocalFree(scheme);
+    std::vector<GUID> plans;
+    for (ULONG index=0;;++index) {
+        GUID id; DWORD size = sizeof(id);
+        auto err = PowerEnumerate(nullptr,nullptr,nullptr,ACCESS_SCHEME,index,(BYTE*)&id,&size);
+        if (err == ERROR_NO_MORE_ITEMS) break;
+        check_win32(err); plans.push_back(id);
+    }
+    if (change && plans.size()>1) {
+        auto it = std::find(plans.begin(),plans.end(),current);
+        if (it == plans.end() || ++it == plans.end()) it = plans.begin();
+        current = *it; check_win32(PowerSetActiveScheme(nullptr,&current));
+    }
+    wchar_t name[256]{}; DWORD bytes = sizeof(name);
+    check_win32(PowerReadFriendlyName(nullptr,&current,nullptr,nullptr,(BYTE*)name,&bytes));
+    return {false,name,plans.size()>1};
+}
+static State Appearance(bool change) {
+    constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    DWORD light=1, size=sizeof(light);
+    auto err=RegGetValueW(HKEY_CURRENT_USER,key,L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+    if (err != ERROR_FILE_NOT_FOUND) check_win32(err);
+    if (change) {
+        light=!light;
+        for (auto name : {L"SystemUsesLightTheme",L"AppsUseLightTheme"})
+            check_win32(RegSetKeyValueW(HKEY_CURRENT_USER,key,name,REG_DWORD,&light,sizeof(light)));
+        DWORD_PTR result;
+        SendMessageTimeoutW(HWND_BROADCAST,WM_SETTINGCHANGE,0,(LPARAM)L"ImmersiveColorSet",
+                            SMTO_ABORTIFHUNG,100,&result);
+    }
+    return {!light,light ? L"Light" : L"Dark"};
+}
+static void AppendVarint(std::vector<BYTE>& bytes, uint64_t v) {
+    while (v>=128) { bytes.push_back((v & 127)|128); v >>= 7; }
+    bytes.push_back((BYTE)v);
+}
+static State NightLight(bool change) {
+    // Windows 11 CloudStore CompactBinary v1. Reject unfamiliar envelopes.
+    constexpr auto key=LR"(Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate)";
+    BYTE data[128]; DWORD size=sizeof(data);
+    check_win32(RegGetValueW(HKEY_CURRENT_USER,key,L"Data",RRF_RT_REG_BINARY,nullptr,data,&size));
+    const BYTE prefix[]={0x43,0x42,1,0,10,2,1,0,0x2a,6};
+    if (size<25 || memcmp(data,prefix,sizeof(prefix))) throw hresult_invalid_argument();
+    unsigned pos=sizeof(prefix), shift=0; uint64_t stamp=0;
+    for (;;) {
+        if (pos>=size || shift>56) throw hresult_invalid_argument();
+        BYTE b=data[pos++]; stamp|=uint64_t(b&127)<<shift;
+        if (!(b&128)) break;
+        shift+=7;
+    }
+    const BYTE wrapper[]={0x2a,0x2b,0x0e}, header[]={0x43,0x42,1,0};
+    if (pos+11>size || memcmp(data+pos,wrapper,3) || data[pos+3]!=size-pos-7 ||
+        memcmp(data+pos+4,header,4) || memcmp(data+size-4,"\0\0\0",4))
+        throw hresult_invalid_argument();
+    unsigned field=pos+8;
+    bool on=data[field]==0x10 && data[field+1]==0;
+    if (on) field+=2;
+    if (field+3<=size-4 && data[field]==0xd0 && data[field+1]==10 && data[field+2]==2) field+=3;
+    if (field+2<size-4 && data[field]==0xc6 && data[field+1]==20) {
+        field+=2;
+        while (field<size-4 && (data[field++]&128)) {}
+    }
+    if (field!=size-4) throw hresult_invalid_argument();
+    if (change) {
+        FILETIME ft; GetSystemTimeAsFileTime(&ft);
+        uint64_t now=(uint64_t(ft.dwHighDateTime)<<32)|ft.dwLowDateTime;
+        std::vector<BYTE> inner(header,header+4);
+        if (!on) inner.insert(inner.end(),{0x10,0});
+        inner.insert(inner.end(),{0xd0,10,2,0xc6,20});
+        AppendVarint(inner,now); inner.push_back(0);
+        std::vector<BYTE> record(prefix,prefix+sizeof(prefix));
+        AppendVarint(record,std::max<uint64_t>(stamp+1,now/10000000-11644473600ULL));
+        record.insert(record.end(),wrapper,wrapper+3);
+        record.push_back((BYTE)inner.size()); record.insert(record.end(),inner.begin(),inner.end());
+        record.insert(record.end(),3,0);
+        check_win32(RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Data",REG_BINARY,record.data(),(DWORD)record.size()));
+        on=!on;
+    }
+    return {on,on ? L"On" : L"Off"};
+}
+static State Run(Action a,bool change) {
+    switch (a) {
+    case Wifi: case Bluetooth: return RadioAction(a,change);
+    case Output: return Audio(change);
+    case Night: return NightLight(change);
+    case Flight: return Airplane(change);
+    case Theme: return Appearance(change);
+    case Power: return Plan(change);
+    case Mute: {
+        com_ptr<IMMDeviceEnumerator> devices;
+        check_hresult(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(devices.put())));
+        com_ptr<IMMDevice> device;
+        check_hresult(devices->GetDefaultAudioEndpoint(eRender,eConsole,device.put()));
+        com_ptr<IAudioEndpointVolume> volume;
+        check_hresult(device->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_INPROC_SERVER,nullptr,volume.put_void()));
+        BOOL muted;
+        check_hresult(volume->GetMute(&muted));
+        if (change) { muted=!muted; check_hresult(volume->SetMute(muted,nullptr)); }
+        return {bool(muted),muted ? L"On" : L"Off"};
+    }
+    default:
+        if (change) check_hresult(SHEmptyRecycleBinW(nullptr,nullptr,SHERB_NOCONFIRMATION|SHERB_NOPROGRESSUI|SHERB_NOSOUND));
+        SHQUERYRBINFO info{sizeof(info)};
+        check_hresult(SHQueryRecycleBinW(nullptr,&info));
+        return {false,std::to_wstring(info.i64NumItems)+L" items",info.i64NumItems>0};
+    }
+}
+static std::wstring Build() {
+    return LR"(<Grid Background="#20888888" CornerRadius="8"><Grid Name="Actions" Margin="6"/></Grid>)";
+}
+struct View {
+    weak_ref<Grid> grid;
+    bool busy=false;
+    bool radioAccessGranted=false;
+    Action pending=Count;
+    ULONGLONG confirmUntil=0;
+};
+static void ShowSelection(Grid const& labels, std::wstring const& selected) {
+    using namespace Media::Animation;
+    auto caption=labels.Children().GetAt(0).as<TextBlock>();
+    auto feedback=labels.Children().GetAt(1).as<TextBlock>();
+    feedback.Text(selected);
+    Storyboard fade;
+    for (bool overlay : {false,true}) {
+        DoubleAnimationUsingKeyFrames transition;
+        for (auto [ms,opacity] : {std::pair{0,0.0},{180,1.0},{2580,1.0},{2800,0.0}}) {
+            LinearDoubleKeyFrame key;
+            key.KeyTime({std::chrono::milliseconds(ms)});
+            key.Value(overlay ? opacity : 1-opacity);
+            transition.KeyFrames().Append(key);
+        }
+        Storyboard::SetTarget(transition,overlay ? feedback : caption);
+        Storyboard::SetTargetProperty(transition,L"Opacity");
+        fade.Children().Append(transition);
+    }
+    fade.Begin();
+}
+static fire_and_forget Refresh(std::shared_ptr<View> view, Action action=Count) {
+    if (view->busy) {
+        if (action!=Count) view->pending=action;
+        co_return;
+    }
+    view->busy=true;
+    try {
+        apartment_context ui;
+        bool failed=false;
+        if ((action==Wifi || action==Bluetooth) && !view->radioAccessGranted) {
+            using namespace Windows::Devices::Radios;
+            try { view->radioAccessGranted=(co_await Radio::RequestAccessAsync())==RadioAccessStatus::Allowed; }
+            catch (...) {}
+            failed=!view->radioAccessGranted;
+        }
+        co_await resume_background();
+        State states[Count];
+        if (action!=Count && !failed) try { Run(action,true); } catch (...) { failed=true; }
+        for (int i=0;i<Count;++i) {
+            try { states[i]=Run((Action)i,false); }
+            catch (...) { states[i]={false,L"Unavailable",false}; }
+        }
+        co_await ui;
+        if (auto grid=view->grid.get()) for (int i=0;i<Count;++i) {
+            auto button=grid.Children().GetAt(i).as<Button>();
+            auto stack=button.Content().as<StackPanel>();
+            auto badge=stack.Children().GetAt(0).as<Border>();
+            auto labels=stack.Children().GetAt(1).as<Grid>();
+            auto label=labels.Children().GetAt(0).as<TextBlock>();
+            auto& state=states[i];
+            bool confirm=i==Bin && GetTickCount64()<view->confirmUntil;
+            std::wstring detail=std::wstring(names[i])+L" — "+state.detail;
+            if (failed && i==action) detail=L"Could not change "+std::wstring(names[i]);
+            if (confirm) detail=L"Click again to empty Recycle Bin";
+            badge.Child().as<FontIcon>().Glyph(confirm ? L"\uE8FB" : icons[i]);
+            label.Text(confirm ? L"Empty bin?" : names[i]);
+            button.IsEnabled(state.enabled);
+            if (i==action && !failed && (action==Output || action==Power)) ShowSelection(labels,state.detail);
+            auto fill=Media::SolidColorBrush(state.active ?
+                Windows::UI::ViewManagement::UISettings().GetColorValue(Windows::UI::ViewManagement::UIColorType::Accent) :
+                Windows::UI::Color{55,128,128,128});
+            badge.Tag(fill);
+            bool square=grid.ColumnDefinitions().Size()==3;
+            badge.Background(square ? nullptr : fill);
+            button.Background(square ? fill : Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+            Automation::AutomationProperties::SetName(button,detail);
+            ToolTipService::SetToolTip(button,box_value(hstring(detail)));
+        }
+    } catch (...) {}
+    view->busy=false;
+    auto pending=view->pending;
+    view->pending=Count;
+    if (pending!=Count && view->grid.get()) Refresh(view,pending);
+}
+static void Arrange(Grid const& grid,double width,double height) {
+    bool wide=width>1.5*kTile, tall=height>1.5*kTile, square=wide && tall;
+    int visible=square ? Count : wide || tall ? 8 : 4;
+    int cols=square ? 3 : wide ? 4 : 2, rows=visible/cols;
+    grid.ColumnDefinitions().Clear(); grid.RowDefinitions().Clear();
+    for (int i=0;i<cols;++i) grid.ColumnDefinitions().Append(ColumnDefinition());
+    for (int i=0;i<rows;++i) grid.RowDefinitions().Append(RowDefinition());
+    const double cellWidth=width/cols, cellHeight=height/rows;
+    const double side=std::max(1.0,square ? std::min(cellWidth,cellHeight)-8 : std::min({cellWidth-4,cellHeight-22,46.0}));
+    for (int i=0;i<Count;++i) {
+        auto button=grid.Children().GetAt(i).as<Button>();
+        button.Visibility(i<visible ? Visibility::Visible : Visibility::Collapsed);
+        if (i>=visible) continue;
+        Grid::SetColumn(button,i%cols); Grid::SetRow(button,i/cols);
+        auto stack=button.Content().as<StackPanel>();
+        auto badge=stack.Children().GetAt(0).as<Border>();
+        auto labels=stack.Children().GetAt(1).as<Grid>();
+        if (square) button.ClearValue(Control::BorderThicknessProperty());
+        else button.BorderThickness({0,0,0,0});
+        button.Width(square ? side : std::max(1.0,cellWidth-2));
+        button.Height(square ? side : side+22);
+        button.CornerRadius({7,7,7,7});
+        double diameter=square ? 22 : side;
+        badge.Width(diameter); badge.Height(diameter);
+        double r=diameter/2;
+        badge.CornerRadius({r,r,r,r});
+        auto fill=badge.Tag().try_as<Media::SolidColorBrush>();
+        badge.Background(square ? nullptr : fill);
+        button.Background(square ? fill : Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+        labels.Width(std::max(1.0,button.Width()-(square ? 4 : 0)));
+        labels.Margin({0,square ? 6.0 : 3.0,0,0});
+    }
+}
+static void Wire(FrameworkElement const& el) {
+    auto grid=el.FindName(L"Actions").as<Grid>();
+    auto view=std::make_shared<View>(); view->grid=make_weak(grid);
+    for (int i=0;i<Count;++i) {
+        Button b; b.MinWidth(0); b.MinHeight(0); b.Padding({0,0,0,0}); b.IsEnabled(false);
+        b.HorizontalAlignment(HorizontalAlignment::Center); b.VerticalAlignment(VerticalAlignment::Center);
+        StackPanel stack;
+        FontIcon icon; icon.FontFamily(Media::FontFamily(L"Segoe MDL2 Assets")); icon.Glyph(icons[i]); icon.FontSize(16);
+        Border badge; badge.HorizontalAlignment(HorizontalAlignment::Center); badge.Child(icon);
+        Grid labels;
+        for (bool overlay : {false,true}) {
+            TextBlock label;
+            label.FontSize(11); label.TextAlignment(TextAlignment::Center);
+            label.TextTrimming(TextTrimming::CharacterEllipsis);
+            if (overlay) label.Opacity(0); else label.Text(names[i]);
+            labels.Children().Append(label);
+        }
+        stack.Children().Append(badge); stack.Children().Append(labels); b.Content(stack);
+        b.Click([view,i](auto const& sender,auto&&) {
+            if (i==Bin && GetTickCount64()>=view->confirmUntil) {
+                view->confirmUntil=GetTickCount64()+4000;
+                auto b=sender.template as<Button>();
+                b.Content().template as<StackPanel>().Children().GetAt(0).template as<Border>().Child().template as<FontIcon>().Glyph(L"\uE8FB");
+                Automation::AutomationProperties::SetName(b,L"Click again to empty Recycle Bin");
+                ToolTipService::SetToolTip(b,box_value(L"Click again to empty Recycle Bin"));
+                return;
+            }
+            view->confirmUntil=0;
+            Refresh(view,(Action)i);
+        });
+        grid.Children().Append(b);
+    }
+    grid.SizeChanged([](auto const& sender,SizeChangedEventArgs const& e) {
+        Arrange(sender.template as<Grid>(),e.NewSize().Width,e.NewSize().Height);
+    });
+    DispatcherTimer timer; timer.Interval(std::chrono::seconds(4));
+    timer.Tick([view](auto&&,auto&&){ Refresh(view); });
+    grid.Loaded([view,timer](auto&&,auto&&){ Refresh(view); timer.Start(); });
+    grid.Unloaded([view,timer](auto&&,auto&&){ timer.Stop(); view->confirmUntil=0; });
+    if (grid.IsLoaded()) { Refresh(view); timer.Start(); }
+}
+} // namespace quicktoggle
+
+// The shell exposes pin state through WindowsUdk. Use its versioned interface IDs
+// and retain public clipboard functionality when the shell contract is unavailable.
+namespace clipboardhistory {
+struct ShellItem : Windows::Foundation::IInspectable {
+    using IInspectable::IInspectable;
+};
+struct ShellItemInterface {};
+}
+namespace winrt::impl {
+template<> struct category<clipboardhistory::ShellItem> { using type = class_category; };
+template<> struct category<clipboardhistory::ShellItemInterface> { using type = interface_category; };
+template<> struct default_interface<clipboardhistory::ShellItem> { using type = clipboardhistory::ShellItemInterface; };
+template<> inline constexpr auto& name_v<clipboardhistory::ShellItem> = L"WindowsUdk.ApplicationModel.DataTransfer.ClipboardHistoryItem";
+template<> inline constexpr guid guid_v<clipboardhistory::ShellItemInterface>{0x38408219,0xbb82,0x5c3d,{0x80,0x3e,0x2a,0x99,0x0f,0x51,0x08,0x5f}};
+}
+namespace clipboardhistory {
+using namespace Windows::ApplicationModel::DataTransfer;
+using Windows::Foundation::IAsyncAction;
+using Windows::Foundation::IAsyncOperation;
+using ShellItems = Windows::Foundation::Collections::IVectorView<ShellItem>;
+
+struct ShellItemAbi : ::IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE Id(GUID*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE DateCopied(INT64*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Origin(int*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE DataPackage(void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE IsPinned(bool*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE CanPinUnpin(bool*) = 0;
+};
+struct ShellHistory : ::IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE Items(void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Select(GUID,int,void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Delete(GUID,bool,bool,void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Pin(GUID,void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unpin(GUID,void**) = 0;
+};
+struct ShellStatics : ::IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE IsSupported(bool*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Current(ShellHistory**) = 0;
+};
+static com_ptr<ShellHistory> OpenShell() {
+    constexpr GUID iid{0x00350444,0xd4af,0x581c,{0x93,0x04,0x5e,0x6f,0xca,0x39,0x29,0x89}};
+    com_ptr<ShellStatics> factory;
+    com_ptr<ShellHistory> shell;
+    hstring name(L"WindowsUdk.ApplicationModel.DataTransfer.ClipboardHistory");
+    if (SUCCEEDED(WINRT_IMPL_RoGetActivationFactory(get_abi(name),iid,factory.put_void())))
+        factory->Current(shell.put());
+    return shell;
+}
+
+static std::wstring Build() {
+    return LR"X(<Border Background="#20888888" BorderThickness="1" BorderBrush="#10000000" CornerRadius="8" Padding="6"><Grid>
+<Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+<Grid Margin="2,0,0,6"><TextBlock Text="Clipboard" FontSize="13" VerticalAlignment="Center"/><Button Name="Clear" Content="Clear all" HorizontalAlignment="Right" FontSize="11" Padding="6,2" MinWidth="0" MinHeight="0"/></Grid>
+<Grid Grid.Row="1" Name="HistoryViewport"><ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><StackPanel Name="Cards" Spacing="6"/></ScrollViewer></Grid>
+<TextBlock Grid.Row="1" Name="Status" Text="Loading clipboard history…" FontSize="12" TextWrapping="Wrap" IsHitTestVisible="False"/></Grid></Border>)X";
+}
+static const wchar_t* cardMarkup = LR"X(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Height="78" CornerRadius="6">
+<Button Name="Delete" Content="&#xE74D;" FontFamily="Segoe Fluent Icons" Width="54" HorizontalAlignment="Right" VerticalAlignment="Stretch" Visibility="Collapsed" AutomationProperties.Name="Delete" ToolTipService.ToolTip="Delete"/>
+<Grid Name="Face" CornerRadius="6" Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}">
+<Grid.RenderTransform><TranslateTransform/></Grid.RenderTransform>
+<Button Name="Select" Background="#18888888" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Padding="9,4,36,4"><Grid><TextBlock Name="Preview" Text="Clipboard item" FontSize="13" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/><Image Name="Thumbnail" MaxHeight="68" HorizontalAlignment="Left" Stretch="Uniform"/></Grid></Button>
+<Button Name="More" Content="&#xE712;" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="2" Width="30" Height="30" MinWidth="0" MinHeight="0" Padding="0" FontSize="13" FontFamily="Segoe Fluent Icons" Background="Transparent" BorderThickness="0"/>
+<Button Name="Pin" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="2" Width="30" Height="30" MinWidth="0" MinHeight="0" Padding="0" FontSize="14" FontFamily="Segoe Fluent Icons" Background="Transparent" BorderThickness="0" Visibility="Collapsed"/>
+ </Grid><Border Name="HoverOutline" CornerRadius="6" BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseHighBrush}" Opacity="0" IsHitTestVisible="False"/></Grid>)X";
+
+struct View {
+    weak_ref<FrameworkElement> root;
+    com_ptr<ShellHistory> shell;
+    bool busy = false;
+    unsigned generation = 0;
+};
+static void Status(std::shared_ptr<View> const& view, const wchar_t* message) {
+    if (auto root = view->root.get()) {
+        auto label = root.FindName(L"Status").as<TextBlock>();
+        label.Text(message);
+        label.Visibility(*message ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+static fire_and_forget Refresh(std::shared_ptr<View> view);
+struct PinState { GUID id{}; bool pinned = false, allowed = false; };
+
+static fire_and_forget TogglePin(std::shared_ptr<View> view, PinState pin) {
+    try {
+        Windows::Foundation::IInspectable operation{nullptr};
+        check_hresult(pin.pinned ? view->shell->Unpin(pin.id,put_abi(operation))
+                                 : view->shell->Pin(pin.id,put_abi(operation)));
+        co_await operation.as<IAsyncAction>();
+        Refresh(view);
+    } catch (...) { Status(view,L"Could not change this pin."); }
+}
+
+static fire_and_forget LoadPreview(Grid card, DataPackageView content) {
+    try {
+        auto text = card.FindName(L"Preview").as<TextBlock>();
+        if (content.Contains(StandardDataFormats::Bitmap())) {
+            auto bitmap = co_await content.GetBitmapAsync();
+            auto stream = co_await bitmap.OpenReadAsync();
+            Media::Imaging::BitmapImage source;
+            source.DecodePixelHeight(136);
+            co_await source.SetSourceAsync(stream);
+            card.FindName(L"Thumbnail").as<Image>().Source(source);
+            text.Visibility(Visibility::Collapsed);
+            Automation::AutomationProperties::SetName(card.FindName(L"Select").as<Button>(),L"Clipboard image");
+        } else if (content.Contains(StandardDataFormats::Text())) {
+            auto value = co_await content.GetTextAsync();
+            size_t length = (std::min<size_t>)(value.size(),512);
+            if (length < value.size() && IS_HIGH_SURROGATE(value[length-1])) --length;
+            // A truncated view has no trailing NUL for a borrowed WinRT string.
+            text.Text(length == value.size() ? value : hstring(value.c_str(), static_cast<uint32_t>(length)));
+        }
+    } catch (...) {}
+}
+
+static Grid MakeListCard(bool allowed, bool pinned) {
+    auto card = Markup::XamlReader::Load(cardMarkup).as<Grid>();
+    auto face = card.FindName(L"Face").as<Grid>();
+    auto remove = card.FindName(L"Delete").as<Button>();
+    auto more = card.FindName(L"More").as<Button>();
+    auto button = card.FindName(L"Pin").as<Button>();
+    auto outline = card.FindName(L"HoverOutline").as<Border>();
+    card.PointerEntered([outline](auto&&,auto&&){ outline.Opacity(1); });
+    card.PointerExited([outline](auto&&,auto&&){ outline.Opacity(0); });
+    if (allowed || pinned) {
+        button.Visibility(Visibility::Visible);
+        button.IsEnabled(allowed);
+        if (pinned) {
+            button.Content(Markup::XamlReader::Load(LR"X(<Path xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Width="14" Height="14" Stretch="Uniform" Fill="{ThemeResource SystemControlForegroundBaseHighBrush}" Data="M 8,1 L 15,8 L 13,9 L 12,8 L 9,11 L 9,13 L 8,14 L 5,11 L 1,15 L 0,15 L 4,10 L 2,8 L 3,7 L 5,7 L 8,4 L 7,3 Z"/>)X"));
+        } else {
+            button.Content(box_value(hstring(L"\xE718")));
+        }
+        auto name = pinned ? L"Unpin" : L"Pin";
+        Automation::AutomationProperties::SetName(button,name);
+        ToolTipService::SetToolTip(button,box_value(hstring(name)));
+    }
+    auto transform = face.RenderTransform().as<Media::TranslateTransform>();
+    more.Click([remove,transform](auto&&,auto&&){
+        using namespace Media::Animation;
+        bool open = remove.Visibility() == Visibility::Collapsed;
+        remove.Visibility(open ? Visibility::Visible : Visibility::Collapsed);
+        DoubleAnimation slide;
+        slide.To(open ? -58.0 : 0.0);
+        Duration duration{};
+        duration.Type = DurationType::TimeSpan;
+        duration.TimeSpan = std::chrono::milliseconds(160);
+        slide.Duration(duration);
+        CubicEase ease; ease.EasingMode(EasingMode::EaseOut); slide.EasingFunction(ease);
+        Storyboard::SetTarget(slide,transform);
+        Storyboard::SetTargetProperty(slide,L"X");
+        Storyboard story; story.Children().Append(slide); story.Begin();
+    });
+    return card;
+}
+
+static Grid MakeCard(std::shared_ptr<View> const& view, ClipboardHistoryItem const& item, PinState pin) {
+    auto card = MakeListCard(pin.allowed,pin.pinned);
+    card.FindName(L"Pin").as<Button>().Click([view,pin](auto&&,auto&&){ TogglePin(view,pin); });
+    auto remove = card.FindName(L"Delete").as<Button>();
+    remove.Click([view,item](auto&&,auto&&){
+        try { if (Clipboard::DeleteItemFromHistory(item)) { Refresh(view); return; } } catch (...) {}
+        Status(view,L"Could not delete this clip.");
+    });
+    card.FindName(L"Select").as<Button>().Click([view,item](auto&&,auto&&){
+        try { if (Clipboard::SetHistoryItemAsContent(item)==SetHistoryItemAsContentStatus::Success) return; } catch (...) {}
+        Status(view,L"Could not select this clip.");
+    });
+    LoadPreview(card,item.Content());
+    return card;
+}
+
+static fire_and_forget Refresh(std::shared_ptr<View> view) {
+    if (view->busy) co_return;
+    view->busy = true;
+    auto generation = view->generation;
+    try {
+        auto history = co_await Clipboard::GetHistoryItemsAsync();
+        std::map<std::wstring,PinState> pins;
+        if (view->shell && history.Status()==ClipboardHistoryItemsResultStatus::Success) try {
+            IAsyncOperation<ShellItems> operation{nullptr};
+            check_hresult(view->shell->Items(put_abi(operation)));
+            auto items = co_await operation;
+            for (auto const& item : items) {
+                auto abi = static_cast<ShellItemAbi*>(get_abi(item));
+                PinState pin;
+                check_hresult(abi->Id(&pin.id));
+                check_hresult(abi->IsPinned(&pin.pinned));
+                check_hresult(abi->CanPinUnpin(&pin.allowed));
+                wchar_t key[40]; StringFromGUID2(pin.id,key,40);
+                pins.emplace(key,pin);
+            }
+        } catch (...) {}
+        auto root = view->root.get();
+        if (generation == view->generation && root && root.IsLoaded()) {
+            auto viewport = root.FindName(L"HistoryViewport").as<Grid>();
+            auto rows = root.FindName(L"Cards").as<StackPanel>().Children();
+            std::map<hstring,float> previousY;
+            for (auto const& row : rows) {
+                auto card = row.as<Grid>();
+                previousY.emplace(unbox_value<hstring>(card.Tag()),
+                    card.TransformToVisual(viewport).TransformPoint({0,0}).Y);
+            }
+            bool changed = false;
+            unsigned index = 0;
+            if (history.Status()==ClipboardHistoryItemsResultStatus::Success) for (auto const& item : history.Items()) {
+                auto id = item.Id();
+                std::wstring normalized(id);
+                if (!normalized.empty() && normalized.front()!=L'{') normalized = L"{" + normalized + L"}";
+                GUID guid{}; PinState pin;
+                if (SUCCEEDED(CLSIDFromString(normalized.c_str(),&guid))) {
+                    wchar_t key[40]; StringFromGUID2(guid,key,40);
+                    if (auto it=pins.find(key); it!=pins.end()) pin=it->second;
+                }
+                auto tag = std::wstring(id) + (pin.pinned ? L"/p" : L"/u") + (pin.allowed ? L"+" : L"-");
+                // Keep unchanged controls to preserve focus and an open action menu.
+                unsigned found=index;
+                for (;found<rows.Size();++found)
+                    if (unbox_value<hstring>(rows.GetAt(found).as<Grid>().Tag())==tag) break;
+                if (found!=index || found==rows.Size()) {
+                    Grid card{nullptr};
+                    if (found<rows.Size()) { card=rows.GetAt(found).as<Grid>(); rows.RemoveAt(found); }
+                    else { card=MakeCard(view,item,pin); card.Tag(box_value(hstring(tag))); }
+                    rows.InsertAt(index,card);
+                    changed = true;
+                }
+                ++index;
+            }
+            changed = changed || rows.Size()>index;
+            while (rows.Size()>index) rows.RemoveAtEnd();
+            if (changed && index && !previousY.empty()) {
+                using namespace Media::Animation;
+                viewport.UpdateLayout();
+                Storyboard movement;
+                for (auto const& row : rows) {
+                    auto card = row.as<Grid>();
+                    auto old = previousY.find(unbox_value<hstring>(card.Tag()));
+                    if (old == previousY.end()) continue;
+                    auto transform = card.RenderTransform().try_as<Media::TranslateTransform>();
+                    double y = card.TransformToVisual(viewport).TransformPoint({0,0}).Y;
+                    double delta = old->second - y;
+                    if (std::abs(delta)<0.5) continue;
+                    if (transform) delta += transform.Y();
+                    else { transform = Media::TranslateTransform(); card.RenderTransform(transform); }
+                    double height = viewport.ActualHeight();
+                    DoubleAnimation slide;
+                    slide.From(std::clamp(delta,-height,height)); slide.To(0.0);
+                    Duration duration{}; duration.Type = DurationType::TimeSpan;
+                    duration.TimeSpan = std::chrono::milliseconds(250); slide.Duration(duration);
+                    CubicEase ease; ease.EasingMode(EasingMode::EaseOut); slide.EasingFunction(ease);
+                    Storyboard::SetTarget(slide,transform); Storyboard::SetTargetProperty(slide,L"Y");
+                    movement.Children().Append(slide);
+                }
+                if (movement.Children().Size()) movement.Begin();
+            }
+            root.FindName(L"Clear").as<Button>().IsEnabled(index!=0);
+            Status(view,index ? L"" : history.Status()==ClipboardHistoryItemsResultStatus::Success ? L"Clipboard history is empty." :
+                history.Status()==ClipboardHistoryItemsResultStatus::ClipboardHistoryDisabled ? L"Turn on clipboard history in Windows settings." : L"Clipboard history is unavailable.");
+        }
+    } catch (...) {
+        if (generation == view->generation) Status(view,L"Clipboard history is unavailable.");
+    }
+    view->busy=false;
+}
+
+static void Wire(FrameworkElement const& root) {
+    auto view=std::make_shared<View>();
+    view->root=make_weak(root);
+    view->shell=OpenShell();
+    auto viewport = root.FindName(L"HistoryViewport").as<Grid>();
+    auto visual = Hosting::ElementCompositionPreview::GetElementVisual(viewport);
+    visual.Clip(visual.Compositor().CreateInsetClip());
+    root.FindName(L"Clear").as<Button>().Click([view](auto&&,auto&&){
+        try { if (Clipboard::ClearHistory()) { Refresh(view); return; } } catch (...) {}
+        Status(view,L"Could not clear clipboard history.");
+    });
+    DispatcherTimer timer;
+    timer.Interval(std::chrono::seconds(2));
+    timer.Tick([view](auto&&,auto&&){ Refresh(view); });
+    root.Loaded([view,timer](auto&&,auto&&){ Refresh(view); timer.Start(); });
+    root.Unloaded([view,timer](auto const& sender,auto&&){
+        timer.Stop(); ++view->generation;
+        sender.template as<FrameworkElement>().FindName(L"Cards").template as<StackPanel>().Children().Clear();
+    });
+    if (root.IsLoaded()) { Refresh(view); timer.Start(); }
+}
+} // namespace clipboardhistory
+
+namespace notes {
+using namespace Windows::Data::Json;
+
+static std::wstring Build() {
+    std::wstring markup = LR"X(<Border Background="#20888888" CornerRadius="8" Padding="8"><Grid>
+<Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+<TextBlock Text="Notes" VerticalAlignment="Center" Margin="2,0"/>
+<StackPanel Orientation="Horizontal" HorizontalAlignment="Right">)X";
+    auto action = [&](const wchar_t* name, const wchar_t* glyph, const wchar_t* label, bool visible) {
+        markup += std::wstring(L"<Button Name='") + name + L"' Content='" + glyph +
+            L"' AutomationProperties.Name='" + label + L"' ToolTipService.ToolTip='" + label +
+            L"' Visibility='" + (visible ? L"Visible" : L"Collapsed") +
+            L"' Width='24' Height='24' MinWidth='0' MinHeight='0' Padding='0' CornerRadius='4' BorderThickness='0' Background='Transparent' FontFamily='Segoe Fluent Icons' FontSize='12'/>";
+    };
+    action(L"Add", L"&#xE710;", L"Add note", true);
+    action(L"Save", L"&#xE73E;", L"Save note", false);
+    action(L"Discard", L"&#xE733;", L"Discard changes", false);
+    return markup + LR"X(</StackPanel>
+<Grid Name="List" Grid.Row="1" Margin="0,4,0,0"><ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><StackPanel Name="Cards" Spacing="6"><StackPanel.ChildrenTransitions><TransitionCollection><RepositionThemeTransition/></TransitionCollection></StackPanel.ChildrenTransitions></StackPanel></ScrollViewer>
+<TextBlock Name="Empty" Text="No notes yet" FontSize="12" Opacity="0.7" IsHitTestVisible="False"/></Grid>
+<TextBox Name="Editor" Grid.Row="1" Margin="0,4,0,0" AcceptsReturn="True" TextWrapping="Wrap" PlaceholderText="Write a note" VerticalContentAlignment="Top" Visibility="Collapsed"/>
+<TextBlock Grid.Row="2" Name="Error" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/></Grid></Border>)X";
+}
+
+struct Note { hstring text; bool pinned; };
+struct View {
+    weak_ref<FrameworkElement> root;
+    std::vector<Note> notes;
+    size_t editing = 0;
+};
+
+static void Edit(std::shared_ptr<View> const& view, size_t index, bool open) {
+    auto root = view->root.get();
+    if (!root) return;
+    for (auto name : {L"Save", L"Discard", L"Editor"})
+        root.FindName(name).as<UIElement>().Visibility(open ? Visibility::Visible : Visibility::Collapsed);
+    for (auto name : {L"Add", L"List"})
+        root.FindName(name).as<UIElement>().Visibility(open ? Visibility::Collapsed : Visibility::Visible);
+    root.FindName(L"Error").as<TextBlock>().Visibility(Visibility::Collapsed);
+    auto editor = root.FindName(L"Editor").as<TextBox>();
+    view->editing = index;
+    editor.Text(open && index < view->notes.size() ? view->notes[index].text : hstring());
+    if (open) editor.Focus(FocusState::Programmatic);
+}
+
+static constexpr size_t capacity = 131072;
+static bool Store(std::shared_ptr<View> const& view, std::vector<Note> next) {
+    JsonArray entries;
+    for (auto const& note : next) {
+        JsonObject obj;
+        obj.Insert(L"text", JsonValue::CreateStringValue(note.text));
+        obj.Insert(L"pinned", JsonValue::CreateBooleanValue(note.pinned));
+        entries.Append(obj);
+    }
+    auto data = entries.Stringify();
+    if (data.size() < capacity && Wh_SetStringValue(L"notesV1", data.c_str())) {
+        view->notes = std::move(next);
+        return true;
+    }
+    if (auto root = view->root.get()) {
+        auto label = root.FindName(L"Error").as<TextBlock>();
+        label.Text(data.size() >= capacity ? L"Notes storage is full." : L"Could not save this change.");
+        label.Visibility(Visibility::Visible);
+    }
+    return false;
+}
+
+static void Render(std::shared_ptr<View> const& view) {
+    auto root = view->root.get();
+    if (!root) return;
+    auto rows = root.FindName(L"Cards").as<StackPanel>().Children();
+    rows.Clear();
+    root.FindName(L"Empty").as<TextBlock>().Visibility(view->notes.empty() ? Visibility::Visible : Visibility::Collapsed);
+    for (size_t i = 0; i < view->notes.size(); ++i) {
+        auto card = clipboardhistory::MakeListCard(true,view->notes[i].pinned);
+        auto weakCard = make_weak(card);
+        auto indexOfCard = [weakCard]() {
+            auto row = weakCard.get();
+            uint32_t index;
+            if (row) {
+                auto panel = row.Parent().try_as<StackPanel>();
+                if (panel && panel.Children().IndexOf(row,index)) return index;
+            }
+            return UINT32_MAX;
+        };
+        card.FindName(L"Preview").as<TextBlock>().Text(view->notes[i].text);
+        card.FindName(L"Select").as<Button>().Click([view,indexOfCard](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){
+            auto index = indexOfCard();
+            if (index < view->notes.size()) Edit(view,index,true);
+        });
+        card.FindName(L"Pin").as<Button>().Click([view,indexOfCard](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){
+            auto index = indexOfCard();
+            if (index >= view->notes.size()) return;
+            auto next = view->notes;
+            next[index].pinned = !next[index].pinned;
+            std::stable_partition(next.begin(),next.end(),[](auto const& n){ return n.pinned; });
+            if (Store(view,std::move(next))) Render(view);
+        });
+        card.FindName(L"Delete").as<Button>().Click([view,indexOfCard](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){
+            auto index = indexOfCard();
+            auto root = view->root.get();
+            if (!root || index >= view->notes.size()) return;
+            auto next = view->notes;
+            next.erase(next.begin()+index);
+            if (Store(view,std::move(next))) {
+                root.FindName(L"Cards").as<StackPanel>().Children().RemoveAt(index);
+                if (view->notes.empty()) root.FindName(L"Empty").as<TextBlock>().Visibility(Visibility::Visible);
+            }
+        });
+        rows.Append(card);
+    }
+}
+
+static void Wire(FrameworkElement const& root) {
+    auto view = std::make_shared<View>();
+    view->root = make_weak(root);
+    std::vector<wchar_t> buffer(capacity);
+    if (Wh_GetStringValue(L"notesV1",buffer.data(),buffer.size())) {
+        for (auto entry : JsonArray::Parse(buffer.data())) {
+            auto obj = entry.GetObject();
+            view->notes.push_back({obj.GetNamedString(L"text"),obj.GetNamedBoolean(L"pinned")});
+        }
+    }
+    root.FindName(L"Add").as<Button>().Click([view](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){ Edit(view,view->notes.size(),true); });
+    root.FindName(L"Discard").as<Button>().Click([view](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){ Edit(view,0,false); });
+    root.FindName(L"Save").as<Button>().Click([view](Windows::Foundation::IInspectable const&, RoutedEventArgs const&){
+        auto root = view->root.get();
+        if (!root) return;
+        auto text = root.FindName(L"Editor").as<TextBox>().Text();
+        if (std::wstring_view(text).find_first_not_of(L" \t\r\n") == std::wstring_view::npos) return;
+        auto next = view->notes;
+        if (view->editing < next.size()) next[view->editing].text = text;
+        else next.insert(std::find_if(next.begin(),next.end(),[](auto const& n){ return !n.pinned; }),{text,false});
+        if (Store(view,std::move(next))) { Edit(view,0,false); Render(view); }
+    });
+    Render(view);
+}
+} // namespace notes
+
+namespace wallpaper {
+namespace fs = std::filesystem;
+using namespace Windows::Storage;
+using namespace Windows::Storage::Streams;
+
+struct Item {
+    std::wstring file, thumbnail;
+};
+struct View {
+    weak_ref<FrameworkElement> root;
+    std::vector<Item> items;
+    std::wstring seed, folder;
+    int index = -1, page = 0, lastPage = 1, version = -1;
+    bool local = false, busy = false, ready = false;
+};
+static std::atomic<int> settingsVersion{0};
+
+static std::wstring Build() {
+    return LR"(<Grid CornerRadius="8" Background="#30888888">
+<Image Name="Photo" Stretch="UniformToFill" AutomationProperties.Name="Wallpaper preview"/>
+<StackPanel Name="Problem" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
+<FontIcon Glyph="&#xE783;" FontSize="20"/><TextBlock Text="Something went wrong" FontSize="12"/></StackPanel>
+<StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Spacing="4">
+<Button Name="ChooseFolder" Visibility="Collapsed" AutomationProperties.Name="Choose wallpaper folder" ToolTipService.ToolTip="Choose wallpaper folder" Width="28" Height="28" MinWidth="0" MinHeight="0" Padding="0" BorderThickness="0" CornerRadius="4"><FontIcon Glyph="&#xE70F;" FontSize="14"/></Button>
+<Button Name="SwitchSource" Width="28" Height="28" MinWidth="0" MinHeight="0" Padding="0" BorderThickness="0" CornerRadius="4"><FontIcon Name="SourceIcon" Glyph="&#xE753;" FontSize="15"/></Button>
+</StackPanel>
+<Button Name="Previous" AutomationProperties.Name="Previous" ToolTipService.ToolTip="Previous" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0" Padding="0" MinWidth="0" Width="20" Height="44" BorderThickness="0" CornerRadius="4"><FontIcon Glyph="&#xE76B;" FontSize="12"/></Button>
+<Button Name="Next" AutomationProperties.Name="Next" ToolTipService.ToolTip="Next" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="4,0" Padding="0" MinWidth="0" Width="20" Height="44" BorderThickness="0" CornerRadius="4"><FontIcon Glyph="&#xE76C;" FontSize="12"/></Button>
+<Button Name="Action" IsEnabled="False" HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Margin="10" Padding="0" MinHeight="0" Height="28" CornerRadius="4" BorderThickness="0"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Name="Mark" Glyph="&#xE73E;" FontSize="13"/><TextBlock Name="Caption" Text="Apply" FontSize="12"/></StackPanel></Button>
+</Grid>)";
+}
+
+static void LoadPage(View& v) {
+    if (v.local) {
+        if (v.folder.empty()) throw hresult_error(E_INVALIDARG);
+        for (const auto& entry : fs::directory_iterator(v.folder)) {
+            if (!entry.is_regular_file()) continue;
+            auto ext = entry.path().extension().wstring();
+            if (!_wcsicmp(ext.c_str(), L".jpg") || !_wcsicmp(ext.c_str(), L".jpeg") ||
+                !_wcsicmp(ext.c_str(), L".png") || !_wcsicmp(ext.c_str(), L".bmp"))
+                v.items.push_back({entry.path().wstring(), {}});
+        }
+        std::sort(v.items.begin(), v.items.end(), [](auto& a, auto& b){ return a.file < b.file; });
+        v.page = v.lastPage = 1;
+        return;
+    }
+    std::wstring url = L"https://wallhaven.cc/api/v1/search?purity=100&sorting=random&page=" + std::to_wstring(v.page+1);
+    if (!v.seed.empty()) url += L"&seed=" + v.seed;
+    auto result = weatherw::GetJson(url);
+    auto meta = result.GetNamedObject(L"meta");
+    for (auto value : result.GetNamedArray(L"data")) {
+        auto entry = value.GetObject();
+        if (entry.GetNamedString(L"purity", L"") != L"sfw") continue;
+        std::wstring file(entry.GetNamedString(L"path")), thumb(entry.GetNamedObject(L"thumbs").GetNamedString(L"large"));
+        if (file.starts_with(L"https://w.wallhaven.cc/") && thumb.starts_with(L"https://th.wallhaven.cc/"))
+            v.items.push_back({file, thumb});
+    }
+    v.seed = meta.GetNamedString(L"seed", L"");
+    v.lastPage = static_cast<int>(meta.GetNamedNumber(L"last_page"));
+    ++v.page;
+}
+
+struct Desktop {
+    std::vector<std::pair<std::wstring,std::wstring>> monitors;
+    com_ptr<IShellItemArray> slideshow;
+    DESKTOP_SLIDESHOW_OPTIONS options{};
+    UINT interval{};
+};
+static std::mutex desktopLock;
+static Desktop previous;
+static Item applied;
+static Desktop Capture(IDesktopWallpaper* desktop) {
+    Desktop state;
+    DESKTOP_SLIDESHOW_STATE status{};
+    check_hresult(desktop->GetStatus(&status));
+    if (status & DSS_SLIDESHOW) {
+        check_hresult(desktop->GetSlideshow(state.slideshow.put()));
+        check_hresult(desktop->GetSlideshowOptions(&state.options, &state.interval));
+    }
+    UINT count{};
+    check_hresult(desktop->GetMonitorDevicePathCount(&count));
+    for (UINT i = 0; i < count; ++i) {
+        wchar_t *id = nullptr, *path = nullptr;
+        check_hresult(desktop->GetMonitorDevicePathAt(i, &id));
+        auto hr = desktop->GetWallpaper(id, &path);
+        if (SUCCEEDED(hr)) state.monitors.emplace_back(id, path ? path : L"");
+        CoTaskMemFree(id);
+        CoTaskMemFree(path);
+        check_hresult(hr);
+    }
+    if (state.monitors.empty()) throw hresult_error(E_FAIL);
+    return state;
+}
+static void ChangeDesktop(Item const& item, bool local, bool undo) {
+    std::lock_guard lock(desktopLock);
+    auto desktop = create_instance<IDesktopWallpaper>(CLSID_DesktopWallpaper, CLSCTX_ALL);
+    if (undo) {
+        if (applied.file != item.file) throw hresult_error(E_FAIL);
+        if (previous.slideshow) {
+            check_hresult(desktop->SetSlideshow(previous.slideshow.get()));
+            check_hresult(desktop->SetSlideshowOptions(previous.options, previous.interval));
+        } else {
+            for (auto& [monitor, path] : previous.monitors)
+                check_hresult(desktop->SetWallpaper(monitor.c_str(), path.c_str()));
+        }
+        applied = {};
+        previous = {};
+        return;
+    }
+    auto snapshot = Capture(desktop.get());
+    fs::path path(item.file);
+    if (!local) {
+        wchar_t* appData = nullptr;
+        check_hresult(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData));
+        auto directory = fs::path(appData) / L"StartMenuWidgets" / L"Wallpaper";
+        CoTaskMemFree(appData);
+        fs::create_directories(directory);
+        // Keep only the slots needed for the active desktop and one-step undo.
+        unsigned slot = 0;
+        do {
+            path = directory / (L"wallpaper-" + std::to_wstring(slot++) + fs::path(item.file).extension().wstring());
+        } while (std::any_of(snapshot.monitors.begin(), snapshot.monitors.end(), [&](auto& m){return !_wcsicmp(m.second.c_str(),path.c_str());}) ||
+                 std::any_of(previous.monitors.begin(), previous.monitors.end(), [&](auto& m){return !_wcsicmp(m.second.c_str(),path.c_str());}));
+        auto bytes = weatherw::HttpGetBytes(item.file, 128u*1024*1024);
+        std::ofstream out;
+        out.exceptions(std::ios::failbit | std::ios::badbit);
+        out.open(path, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), bytes.size());
+        out.close();
+    }
+    check_hresult(desktop->SetWallpaper(nullptr, path.c_str()));
+    previous = std::move(snapshot);
+    applied = item;
+}
+
+static Item AppliedItem() {
+    // Navigation never waits for a full-resolution download on the UI thread.
+    std::unique_lock lock(desktopLock, std::try_to_lock);
+    return lock.owns_lock() ? applied : Item{};
+}
+
+static std::thread pickerThread;
+static std::atomic<bool> stopPicker{false};
+static std::atomic<DWORD> pickerThreadId{0};
+
+static std::wstring LocalFolder() {
+    std::vector<wchar_t> saved(32768);
+    if (!Wh_GetStringValue(L"wallpaperPickedFolder", saved.data(), saved.size())) return {};
+    return saved.data();
+}
+
+static bool ChooseFolder(std::wstring current) {
+    auto dialog = create_instance<IFileOpenDialog>(CLSID_FileOpenDialog, CLSCTX_INPROC_SERVER);
+    FILEOPENDIALOGOPTIONS options{};
+    check_hresult(dialog->GetOptions(&options));
+    check_hresult(dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST));
+    dialog->SetTitle(L"Choose wallpaper folder");
+    com_ptr<IShellItem> initial;
+    if (!current.empty() && SUCCEEDED(SHCreateItemFromParsingName(
+            current.c_str(), nullptr, IID_PPV_ARGS(initial.put())))) {
+        dialog->SetFolder(initial.get());
+    }
+    auto result = dialog->Show(nullptr);
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return false;
+    check_hresult(result);
+    com_ptr<IShellItem> folder;
+    check_hresult(dialog->GetResult(folder.put()));
+    PWSTR path = nullptr;
+    check_hresult(folder->GetDisplayName(SIGDN_FILESYSPATH, &path));
+    bool saved = Wh_SetStringValue(L"wallpaperPickedFolder", path);
+    CoTaskMemFree(path);
+    if (!saved) throw hresult_error(E_FAIL);
+    return true;
+}
+
+// The two hosts share Windhawk mod storage. Only Explorer owns the shell dialog.
+static void PickerWorker() {
+    auto hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr)) return;
+    pickerThreadId = GetCurrentThreadId();
+    while (!stopPicker) {
+        DWORD shellPid = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &shellPid);
+        if (shellPid && shellPid != GetCurrentProcessId()) break;
+        int request = Wh_GetIntValue(L"wallpaperPickerRequest", 0);
+        if (request && Wh_SetIntValue(L"wallpaperPickerRequest", 0) &&
+            GetTickCount() - static_cast<DWORD>(request) < 5000) {
+            try {
+                if (ChooseFolder(LocalFolder()))
+                    Wh_SetIntValue(L"wallpaperPickerResult", request);
+            } catch (...) {
+                Wh_Log(L"Wallpaper folder picker failed: %08X", static_cast<unsigned>(to_hresult().value));
+                Wh_SetIntValue(L"wallpaperPickerResult", 0);
+            }
+        }
+        Sleep(200);
+    }
+    pickerThreadId = 0;
+    CoUninitialize();
+}
+
+static void StopPicker() {
+    stopPicker = true;
+    while (pickerThreadId.load()) {
+        EnumThreadWindows(pickerThreadId.load(), [](HWND window, LPARAM) -> BOOL {
+            wchar_t name[32]{};
+            GetClassNameW(window,name,ARRAYSIZE(name));
+            if (wcscmp(name,L"#32770") == 0) PostMessageW(window,WM_CLOSE,0,0);
+            return TRUE;
+        }, 0);
+        Sleep(50);
+    }
+    if (pickerThread.joinable()) pickerThread.join();
+}
+
+static void OpenFolderPicker() {
+    DWORD explorer = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &explorer);
+    if (explorer) AllowSetForegroundWindow(explorer);
+    Wh_SetIntValue(L"wallpaperPickerRequest", static_cast<int>(GetTickCount()));
+}
+
+static fire_and_forget Update(std::shared_ptr<View> v, int direction, bool action = false) {
+    auto root = v->root.get();
+    if (!root || v->busy) co_return;
+    v->busy = true;
+    auto photo = Get<Image>(root,L"Photo");
+    auto button = Get<Button>(root,L"Action");
+    auto problem = Get<UIElement>(root,L"Problem");
+    apartment_context ui;
+    bool failed = false;
+    try {
+        auto version = settingsVersion.load();
+        if (version != v->version) {
+            v->local = Wh_GetIntValue(L"wallpaperLocal", 0) != 0;
+            auto source = Get<Button>(root,L"SwitchSource");
+            auto hint = v->local ? L"Local – switch to online" : L"Online – switch to local";
+            ToolTipService::SetToolTip(source, box_value(hstring(hint)));
+            Automation::AutomationProperties::SetName(source, hint);
+            Get<FontIcon>(root,L"SourceIcon").Glyph(v->local ? L"\uE74E" : L"\uE753");
+            Show(Get<Button>(root,L"ChooseFolder"), v->local);
+            photo.Source(nullptr);
+            v->ready = false;
+            v->folder = LocalFolder();
+            v->items.clear(); v->index = -1; v->page = 0; v->lastPage = 1; v->seed.clear();
+            auto last = AppliedItem();
+            if (!v->local && !last.thumbnail.empty()) v->items.push_back(last);
+            v->version = version; direction = 1; action = false;
+        }
+        button.IsEnabled(false);
+        Show(problem,false);
+        if (action && v->ready) {
+            Item item = v->items.at(v->index);
+            bool undo = AppliedItem().file == item.file;
+            co_await resume_background();
+            ChangeDesktop(item, v->local, undo);
+        } else {
+            v->ready = false;
+            double width = root.ActualWidth(), height = root.ActualHeight();
+            if (width <= 0) width = Grid::GetColumnSpan(root) * kTile;
+            if (height <= 0) height = Grid::GetRowSpan(root) * kTile;
+            double scale = root.XamlRoot() ? root.XamlRoot().RasterizationScale() : 1.0;
+            co_await resume_background();
+            bool firstLocal = v->local && !v->page;
+            int target = v->index < 0 ? 0 : v->index + direction;
+            if (target >= static_cast<int>(v->items.size()) && v->page < v->lastPage) LoadPage(*v);
+            if (firstLocal) {
+                auto last = AppliedItem();
+                auto it = std::find_if(v->items.begin(),v->items.end(),[&](auto& i){return i.file == last.file;});
+                if (it != v->items.end()) target = static_cast<int>(it-v->items.begin());
+            }
+            if (v->items.empty()) {
+                v->page = 0;
+                throw hresult_error(E_FAIL);
+            }
+            if (target >= static_cast<int>(v->items.size())) target = 0;
+            if (target < 0) target = static_cast<int>(v->items.size())-1;
+            v->index = target;
+            Item item = v->items[target];
+            IRandomAccessStream stream{nullptr};
+            if (v->local) {
+                auto file = co_await StorageFile::GetFileFromPathAsync(item.file);
+                stream = co_await file.OpenAsync(FileAccessMode::Read);
+            } else {
+                auto bytes = weatherw::HttpGetBytes(item.thumbnail, 8*1024*1024);
+                InMemoryRandomAccessStream memory;
+                DataWriter writer(memory);
+                writer.WriteBytes(array_view<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()),
+                    reinterpret_cast<const uint8_t*>(bytes.data()+bytes.size())));
+                co_await writer.StoreAsync();
+                writer.DetachStream();
+                memory.Seek(0);
+                stream = memory;
+            }
+            auto decoder = co_await Windows::Graphics::Imaging::BitmapDecoder::CreateAsync(stream);
+            double w = decoder.OrientedPixelWidth(), h = decoder.OrientedPixelHeight();
+            double factor = (std::min)(1.0,(std::max)((std::max)(width,1.0)*scale/w,(std::max)(height,1.0)*scale/h));
+            stream.Seek(0);
+            co_await ui;
+            Media::Imaging::BitmapImage bitmap;
+            bitmap.DecodePixelWidth((std::max)(1,static_cast<int>(std::ceil(w*factor))));
+            co_await bitmap.SetSourceAsync(stream);
+            photo.Source(bitmap);
+            v->ready = true;
+        }
+    } catch (...) { failed = true; }
+    co_await ui;
+    if (failed && !v->ready) photo.Source(nullptr);
+    Show(problem,failed);
+    bool undo = v->ready && AppliedItem().file == v->items[v->index].file;
+    Get<TextBlock>(root,L"Caption").Text(undo ? L"Undo" : L"Apply");
+    Get<FontIcon>(root,L"Mark").Glyph(undo ? L"\uE7A7" : L"\uE73E");
+    button.IsEnabled(v->ready);
+    v->busy = false;
+}
+
+static void StyleWallpaperButton(FrameworkElement const& element) {
+    auto button = element.as<Button>();
+    const bool light = button.ActualTheme() == ElementTheme::Light;
+    const uint8_t tone = light ? 246 : 38;
+    auto brush = [tone](uint8_t alpha) {
+        return Media::SolidColorBrush(Windows::UI::Color{alpha,tone,tone,tone});
+    };
+    button.Background(brush(166));
+    button.Resources().Insert(box_value(L"ButtonBackgroundPointerOver"), brush(224));
+    button.Resources().Insert(box_value(L"ButtonBackgroundPressed"), brush(250));
+    auto foreground = Media::SolidColorBrush(light ? Windows::UI::Colors::Black() : Windows::UI::Colors::White());
+    button.Foreground(foreground);
+    button.Resources().Insert(box_value(L"ButtonForegroundPointerOver"), foreground);
+    button.Resources().Insert(box_value(L"ButtonForegroundPressed"), foreground);
+}
+
+static void Wire(FrameworkElement const& root) {
+    auto v = std::make_shared<View>();
+    v->root = make_weak(root);
+    for (auto name : {L"Previous", L"Next", L"Action", L"SwitchSource", L"ChooseFolder"}) {
+        auto button = Get<Button>(root,name);
+        StyleWallpaperButton(button);
+        button.ActualThemeChanged([](FrameworkElement const& sender, auto&&){ StyleWallpaperButton(sender); });
+    }
+    Get<Button>(root,L"SwitchSource").Click([v](auto&&,auto&&) {
+        if (Wh_SetIntValue(L"wallpaperLocal", !Wh_GetIntValue(L"wallpaperLocal", 0))) {
+            ++settingsVersion;
+            Update(v,1);
+        }
+    });
+    Get<Button>(root,L"ChooseFolder").Click([](auto&&,auto&&) {
+        OpenFolderPicker();
+    });
+    Get<Button>(root,L"Previous").Click([v](auto&&,auto&&){Update(v,-1);});
+    Get<Button>(root,L"Next").Click([v](auto&&,auto&&){Update(v,1);});
+    Get<Button>(root,L"Action").Click([v](auto&&,auto&&){Update(v,0,true);});
+    DispatcherTimer timer;
+    timer.Interval(std::chrono::seconds(1));
+    timer.Tick([v, result = Wh_GetIntValue(L"wallpaperPickerResult",0)](auto&&,auto&&) mutable {
+        if (v->busy) return;
+        if (v->local) {
+            int latest = Wh_GetIntValue(L"wallpaperPickerResult",0);
+            if (latest != result) {
+                result = latest;
+                v->version = -1;
+            }
+        }
+        if (v->version != settingsVersion.load()) Update(v,1);
+    });
+    root.Loaded([v,timer](auto&&,auto&&){timer.Start(); if (!v->ready) Update(v,1);});
+    root.Unloaded([timer](auto&&,auto&&){timer.Stop();});
+    if (root.IsLoaded()) {timer.Start(); Update(v,1);}
+}
+} // namespace wallpaper
+
+struct Widget {
+    const wchar_t* name;
+    int row, col, height, width;
+    std::wstring (*build)();
+    void (*wire)(FrameworkElement const&) = nullptr;
+};
+static const Widget kWidgets[] = {
+    {L"Profile",0,0,1,1,ProfileWidget,WireProfile}, {L"Music",0,1,1,2,MusicWidget,mediaw::Wire},
+    {L"Weather",0,3,1,1,WeatherWidget,weatherw::Wire}, {L"Network",1,0,1,1,NetWidget,sysstats::WireNet},
+    {L"RAM",1,1,1,1,RamWidget,sysstats::WireRam}, {L"Clock",1,2,1,1,ClockWidget},
+    {L"Stopwatch",1,3,1,1,StopwatchWidget,WireStopwatch}, {L"CPU",2,0,1,1,CpuWidget,sysstats::WireCpu},
+    {L"GPU",2,1,1,1,GpuWidget,sysstats::WireGpu}, {L"Timer",2,2,1,1,TimerWidget,WireTimer},
+    {L"Quick launch",2,3,1,1,QuickLaunchWidget,WireQuickLaunch},
+    {L"Notes",-1,0,1,1,notes::Build,notes::Wire},
+    {L"Clipboard history",-1,0,1,1,clipboardhistory::Build,clipboardhistory::Wire},
+    {L"Quick Toggle",-1,0,1,1,quicktoggle::Build,quicktoggle::Wire},
+    {L"Wallpaper",-1,0,1,1,wallpaper::Build,wallpaper::Wire},
+    {L"Lyrics",-1,0,1,2,lyrics::Build,lyrics::Wire}
+};
+
+struct Placement {
+    std::wstring id, title;
+    int row, col, height, width;
+    bool AllowedSize() const {
+        if (id.starts_with(L"custom/")) return width>=1 && width<=2 && height>=1 && height<=2;
+        return (width==2 && height>=1 && height<=3) || (width==3 && height==2);
+    }
+};
+struct Layout {
+    bool showLabels = true;
+    int rows = kRows, cols = kCols;
+    std::vector<Placement> tiles;
+    bool Fits(const Placement& p, int skip = -1, int other = -1) const {
+        if (p.row < 0 || p.col < 0 || p.height < 1 || p.width < 1 ||
+            p.height > rows || p.width > cols || p.row > rows-p.height || p.col > cols-p.width) return false;
+        for (int i = 0; i < (int)tiles.size(); ++i) {
+            const auto& q = tiles[i];
+            if (i != skip && i != other && p.row < q.row+q.height && q.row < p.row+p.height &&
+                p.col < q.col+q.width && q.col < p.col+p.width) return false;
+        }
+        return true;
+    }
+    bool Contains(const std::wstring& id) const {
+        for (auto& tile : tiles) if (tile.id == id) return true;
+        return false;
+    }
+};
+static Layout DefaultLayout() {
+    Layout layout;
+    for (auto& w : kWidgets) if (w.row >= 0)
+        layout.tiles.push_back({std::wstring(L"custom/")+w.name,w.name,w.row,w.col,w.height,w.width});
+    layout.tiles.push_back({cardhost::kPhoneLinkId,L"Phone Link",3,0,1,2});
+    return layout;
+}
+static constexpr int kMaxCells = 16;
+static constexpr size_t kLayoutCapacity = 131072;
+static Layout LoadLayout() {
+    std::vector<wchar_t> buffer(kLayoutCapacity);
+    if (!Wh_GetStringValue(L"widgetLayoutV1",buffer.data(),buffer.size())) return DefaultLayout();
+    std::wistringstream input(buffer.data());
+    Layout layout;
+    size_t count;
+    if (!(input >> layout.rows >> layout.cols >> count) || layout.rows < 1 || layout.cols < 1 ||
+        layout.rows > kMaxCells || layout.cols > kMaxCells || count > size_t(layout.rows*layout.cols)) return DefaultLayout();
+    for (size_t i=0; i<count; ++i) {
+        Placement p;
+        if (!(input >> std::quoted(p.id) >> std::quoted(p.title) >> p.row >> p.col >> p.height >> p.width)
+            || p.id.empty() || layout.Contains(p.id) || !layout.Fits(p)) return DefaultLayout();
+        layout.tiles.push_back(p);
+    }
+    int labels=1;
+    if (input >> labels) layout.showLabels=labels!=0;
+    return layout;
+}
+static bool SaveLayout(const Layout& layout) {
+    std::wostringstream out;
+    out << layout.rows << L' ' << layout.cols << L' ' << layout.tiles.size() << L'\n';
+    for (auto& p : layout.tiles)
+        out << std::quoted(p.id) << L' ' << std::quoted(p.title) << L' ' << p.row << L' ' << p.col
+            << L' ' << p.height << L' ' << p.width << L'\n';
+    out << (layout.showLabels ? 1 : 0);
+    auto data = out.str();
+    return data.size() < kLayoutCapacity && Wh_SetStringValue(L"widgetLayoutV1",data.c_str());
+}
+
+static void SetCells(Grid const& g, const Layout& layout, double size) {
+    g.RowDefinitions().Clear();
+    g.ColumnDefinitions().Clear();
+    for (int i=0; i<layout.rows; ++i) {
+        RowDefinition row; row.Height({size,GridUnitType::Pixel}); g.RowDefinitions().Append(row);
+    }
+    for (int i=0; i<layout.cols; ++i) {
+        ColumnDefinition col; col.Width({size,GridUnitType::Pixel});
+        g.ColumnDefinitions().Append(col);
+    }
+}
+static void Place(FrameworkElement const& el,const Placement& p) {
+    Grid::SetRow(el,p.row); Grid::SetColumn(el,p.col);
+    Grid::SetRowSpan(el,p.height); Grid::SetColumnSpan(el,p.width);
+}
+static constexpr double kCaptionBand=28;
+static void RenderLayout(Grid const& grid, const Layout& layout) {
+    grid.Tag(box_value(layout.showLabels));
+    double caption=layout.showLabels?kCaptionBand:0;
+    double side=layout.showLabels?kTile:152;
+    SetCells(grid,layout,side);
+    for (auto row:grid.RowDefinitions()) row.Height({side+caption,GridUnitType::Pixel});
+    grid.ColumnSpacing(layout.showLabels?kColumnGap:20);
+    grid.RowSpacing(layout.showLabels?kRowGap-caption:20);
+    auto children = grid.Children();
+    for (unsigned i=children.Size(); i>0; --i) {
+        auto el=children.GetAt(i-1).as<FrameworkElement>();
+        if(el.Name()==L"WH_WidgetCaption"){ children.RemoveAt(i-1); continue; }
+        std::wstring id(unbox_value_or<hstring>(el.Tag(),L""));
+        if (layout.Contains(id)) continue;
+        if (id.find(L"custom/") != 0) cardhost::Detach(id);
+        children.RemoveAt(i-1);
+    }
+    for (auto& p : layout.tiles) {
+        try {
+            FrameworkElement el{nullptr};
+            for (auto child : children) {
+                auto existing = child.as<FrameworkElement>();
+                if (unbox_value_or<hstring>(existing.Tag(), L"") == p.id.c_str()) { el=existing; break; }
+            }
+            if(layout.showLabels) {
+                TextBlock label;
+                label.Name(L"WH_WidgetCaption"); label.Text(p.title); label.FontSize(12);
+                label.TextTrimming(TextTrimming::CharacterEllipsis);
+                label.TextAlignment(TextAlignment::Center); label.VerticalAlignment(VerticalAlignment::Bottom);
+                label.Margin({4,0,4,1}); label.IsHitTestVisible(false);
+                Place(label,p); children.Append(label);
+            }
+            const bool music = p.id == L"custom/Music";
+            // Music controls and lyric timers depend on both tile dimensions.
+            if (el && music && (Grid::GetColumnSpan(el) != p.width ||
+                                Grid::GetRowSpan(el) != p.height)) {
+                unsigned index;
+                if (children.IndexOf(el, index)) children.RemoveAt(index);
+                el = nullptr;
+            }
+            if (el) {
+                el.Margin({0,0,0,caption});
+                Place(el,p);
+                continue;
+            }
+            const Widget* custom = nullptr;
+            for (auto& w : kWidgets) if (p.id == std::wstring(L"custom/")+w.name) { custom=&w; break; }
+            auto x = music ? BuildMusicWidget(p.width, p.height) : custom ? custom->build() : cardhost::TileXaml(p.id.c_str());
+            x.insert(x.find_first_of(L" >"), kNs);
+            el = Markup::XamlReader::Load(x).as<FrameworkElement>();
+            el.Tag(box_value(hstring(p.id))); el.Margin({0,0,0,caption}); Place(el,p); children.Append(el);
+            if (!custom) cardhost::Wire(el);
+            else if (custom->wire) custom->wire(el);
+            if (music && p.width > 1 && p.height > 1) lyrics::Wire(el);
+        } catch (hresult_error const& e) { Wh_Log(L"Widget %s: %s",p.title.c_str(),e.message().c_str()); }
+    }
+}
+
+static TextBlock Label(const std::wstring& text, double size) {
+    TextBlock label; label.Text(text); label.FontSize(size);
+    label.VerticalAlignment(VerticalAlignment::Center);
+    return label;
+}
+static Button MakeButton(const wchar_t* text) {
+    Button button; button.Content(box_value(hstring(text))); return button;
+}
+
+// The loaded editor page keeps its session alive. Its controls hold weak callbacks.
+struct LayoutEditor : std::enable_shared_from_this<LayoutEditor> {
+    Layout draft = LoadLayout();
+    Grid live{nullptr}, page, canvas;
+    weak_ref<Grid> host;
+    event_token unloaded{};
+    TextBlock status;
+    int selected = -1, dragging = -1;
+    static constexpr double cell = 96, gap = 4;
+
+    void Message(const wchar_t* text) { status.Text(text); }
+    using Vector3=Windows::Foundation::Numerics::float3;
+    struct HomeState {
+        UIElement element;
+        Windows::UI::Composition::Visual visual;
+        Vector3 scale,center;
+        float opacity;
+        bool hitTest;
+    };
+    bool closing=false,finished=false;
+    Vector3 editorScale{1,1,1};
+    std::vector<HomeState> home;
+    Canvas viewportLayer;
+    Grid editorFrame;
+    Media::ScaleTransform hostCorrection;
+    Windows::Foundation::Rect visible{};
+    bool hasViewport=false;
+
+    void FitPage() {
+        double width=viewportLayer.ActualWidth(), height=viewportLayer.ActualHeight();
+        if (width<=0 || height<=0) return;
+        double left=0, top=0, right=width, bottom=height;
+        if (hasViewport) {
+            left=std::clamp<double>(visible.X,0,width);
+            top=std::clamp<double>(visible.Y,0,height);
+            right=std::clamp<double>(double(visible.X)+visible.Width,left,width);
+            bottom=std::clamp<double>(double(visible.Y)+visible.Height,top,height);
+        }
+        // Start can magnify the All Apps host independently of display DPI.
+        // Measure its XAML units against the launcher root, in logical pixels.
+        auto root=viewportLayer.XamlRoot();
+        if (!root || !root.Content()) return;
+        auto transform=viewportLayer.TransformToVisual(root.Content());
+        auto origin=transform.TransformPoint({0,0});
+        auto x=transform.TransformPoint({64,0}), y=transform.TransformPoint({0,64});
+        double sx=std::hypot(x.X-origin.X,x.Y-origin.Y)/64;
+        double sy=std::hypot(y.X-origin.X,y.Y-origin.Y)/64;
+        if (!(sx>0 && sy>0)) return;
+        hostCorrection.ScaleX(1/sx); hostCorrection.ScaleY(1/sy);
+        Canvas::SetLeft(editorFrame,left); Canvas::SetTop(editorFrame,top);
+        editorFrame.Width((right-left)*sx); editorFrame.Height((bottom-top)*sy);
+    }
+    static Button Action(const wchar_t* glyph,const wchar_t* name,bool showName=false) {
+        Button button;
+        button.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+        button.BorderThickness({0,0,0,0});
+        button.Padding({7,4,7,4});
+        FontIcon icon; icon.FontFamily(Media::FontFamily(L"Segoe Fluent Icons"));
+        icon.Glyph(glyph); icon.FontSize(13);
+        StackPanel content; content.Orientation(Orientation::Horizontal); content.Spacing(6);
+        content.Children().Append(icon);
+        if (showName) content.Children().Append(Label(name,12));
+        button.Content(content);
+        Automation::AutomationProperties::SetName(button,name);
+        ToolTipService::SetToolTip(button,box_value(hstring(name)));
+        return button;
+    }
+    enum class Gesture { Move, Width, Height };
+    // Track the pointer in board coordinates even when it leaves the original cell.
+    // Commit on release, after routed input has finished using the old controls.
+    void Track(Grid const& hit,int index,Gesture kind) {
+        struct Capture {
+            bool active=false;
+            uint32_t pointer=0;
+            Windows::Foundation::Point origin{};
+        };
+        auto state=std::make_shared<Capture>();
+        auto weak=weak_from_this();
+        hit.ManipulationMode(Input::ManipulationModes::None);
+        hit.PointerPressed([weak,state](auto const& sender,Input::PointerRoutedEventArgs const& e){
+            auto session=weak.lock();
+            if (!session || state->active) return;
+            auto point=e.GetCurrentPoint(session->canvas);
+            if (!point.Properties().IsLeftButtonPressed()) return;
+            auto target=sender.template as<Grid>();
+            if (!target.CapturePointer(e.Pointer())) return;
+            state->active=true; state->pointer=e.Pointer().PointerId();
+            state->origin=point.Position(); e.Handled(true);
+        });
+        auto delta=[state](Windows::Foundation::Point point){
+            return std::pair<int,int>{(int)std::round((point.X-state->origin.X)/(cell+gap)),
+                                      (int)std::round((point.Y-state->origin.Y)/(cell+gap))};
+        };
+        hit.PointerMoved([weak,state,delta,index,kind](auto&&,Input::PointerRoutedEventArgs const& e){
+            auto session=weak.lock();
+            if (!session || !state->active || state->pointer!=e.Pointer().PointerId() ||
+                index>=(int)session->draft.tiles.size()) return;
+            auto [dx,dy]=delta(e.GetCurrentPoint(session->canvas).Position());
+            const auto& tile=session->draft.tiles[index];
+            if(kind==Gesture::Move)
+                session->status.Text(L"Row "+std::to_wstring(tile.row+dy+1)+L" · Column "+std::to_wstring(tile.col+dx+1));
+            else session->status.Text(std::to_wstring(tile.width+(kind==Gesture::Width?dx:0))+L" × "+
+                                      std::to_wstring(tile.height+(kind==Gesture::Height?dy:0)));
+            e.Handled(true);
+        });
+        hit.PointerReleased([weak,state,delta,index,kind](auto const& sender,Input::PointerRoutedEventArgs const& e){
+            auto session=weak.lock();
+            if (!session || !state->active || state->pointer!=e.Pointer().PointerId()) return;
+            auto [dx,dy]=delta(e.GetCurrentPoint(session->canvas).Position());
+            state->active=false; e.Handled(true);
+            sender.template as<Grid>().ReleasePointerCapture(e.Pointer());
+            if(index>=(int)session->draft.tiles.size()) return;
+            auto original=session->draft.tiles[index];
+            session->canvas.Dispatcher().RunAsync(CoreDispatcherPriority::Normal,[weak,index,kind,dx,dy,original]{
+                auto s=weak.lock();
+                if(!s || !s->page.IsLoaded() || index>=(int)s->draft.tiles.size() || s->draft.tiles[index].id!=original.id) return;
+                s->selected=index;
+                if(kind==Gesture::Move){ s->dragging=index; s->Move(original.row+dy,original.col+dx); return; }
+                auto next=original;
+                if(kind==Gesture::Width) next.width+=dx; else next.height+=dy;
+                if(!next.AllowedSize() || !s->draft.Fits(next,index)){s->Message(L"This size does not fit here.");return;}
+                s->draft.tiles[index]=next; s->Draw();
+            });
+        });
+        auto cancel=[state](auto&&,Input::PointerRoutedEventArgs const& e){
+            if(state->pointer==e.Pointer().PointerId()) state->active=false;
+        };
+        hit.PointerCanceled(cancel); hit.PointerCaptureLost(cancel);
+    }
+    void Grip(Grid const& frame,int index,bool horizontal) {
+        Grid hit;
+        hit.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+        Border grip;
+        grip.Background(Media::SolidColorBrush(Windows::UI::Color{180,150,150,150}));
+        grip.CornerRadius({2,2,2,2});
+        grip.Width(horizontal?3:24); grip.Height(horizontal?24:3);
+        grip.HorizontalAlignment(HorizontalAlignment::Center);
+        grip.VerticalAlignment(VerticalAlignment::Center);
+        hit.Children().Append(grip);
+        if (horizontal) { hit.Width(16); hit.HorizontalAlignment(HorizontalAlignment::Right); }
+        else { hit.Height(16); hit.VerticalAlignment(VerticalAlignment::Bottom); }
+        Track(hit,index,horizontal?Gesture::Width:Gesture::Height);
+        frame.Children().Append(hit);
+    }
+    void Draw() {
+        canvas.Children().Clear();
+        SetCells(canvas,draft,cell);
+        for (int r=0; r<draft.rows; ++r) for (int c=0; c<draft.cols; ++c) {
+            if (!draft.Fits({L"",L"",r,c,1,1})) continue;
+            auto add=Action(L"\uE710",L"Add widget");
+            add.HorizontalAlignment(HorizontalAlignment::Stretch); add.VerticalAlignment(VerticalAlignment::Stretch);
+            add.CornerRadius({6,6,6,6});
+            add.Background(Media::SolidColorBrush(Windows::UI::Color{32,128,128,128}));
+            add.Click([weak=weak_from_this(),r,c](Windows::Foundation::IInspectable const& sender,auto&&){
+                if (auto session=weak.lock()) {
+                    MenuFlyout menu;
+                    session->PopulateMenu(menu,r,c);
+                    menu.ShowAt(sender.as<Button>());
+                }
+            });
+            Grid::SetRow(add,r); Grid::SetColumn(add,c); canvas.Children().Append(add);
+        }
+        for (int i=0; i<(int)draft.tiles.size(); ++i) {
+            const auto& p = draft.tiles[i];
+            Button tile;
+            auto title = Label(p.title,12); title.TextWrapping(TextWrapping::Wrap);
+            tile.Content(title); tile.HorizontalAlignment(HorizontalAlignment::Stretch);
+            tile.VerticalAlignment(VerticalAlignment::Stretch);
+            if (selected == i) tile.BorderThickness({3,3,3,3});
+            Grid frame; Place(frame,p); canvas.Children().Append(frame);
+            frame.Children().Append(tile);
+            Grid surface;
+            surface.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+            Track(surface,i,Gesture::Move); frame.Children().Append(surface);
+            if (selected==i) {
+                Grip(frame,i,true); Grip(frame,i,false);
+                auto remove=Action(L"\uE738",L"Remove widget");
+                remove.Width(24); remove.Height(24); remove.MinWidth(0); remove.MinHeight(0);
+                remove.Padding({0,0,0,0}); remove.Margin({4,4,0,0});
+                remove.CornerRadius({12,12,12,12});
+                remove.Background(Media::SolidColorBrush(Windows::UI::Color{255,184,36,48}));
+                remove.Foreground(Media::SolidColorBrush(Windows::UI::Colors::White()));
+                remove.HorizontalAlignment(HorizontalAlignment::Left); remove.VerticalAlignment(VerticalAlignment::Top);
+                remove.Click([weak=weak_from_this(),i](auto&&,auto&&){
+                    if (auto session=weak.lock()) {
+                        session->draft.tiles.erase(session->draft.tiles.begin()+i);
+                        session->selected=-1; session->Draw();
+                    }
+                });
+                frame.Children().Append(remove);
+            }
+            auto weak = weak_from_this();
+            tile.Click([weak,i](auto&&,auto&&){ if (auto s=weak.lock()) { s->selected=i; s->Draw(); } });
+
+        }
+        std::wstring text=std::to_wstring(draft.rows)+L" rows × "+std::to_wstring(draft.cols)+L" columns";
+        if (selected>=0) {
+            auto& p=draft.tiles[selected];
+            text+=L"   ·   "+p.title+L"   "+std::to_wstring(p.width)+L" × "+std::to_wstring(p.height);
+        }
+        status.Text(text);
+    }
+    void Move(int row,int col) {
+        int i=dragging; dragging=-1;
+        if (i<0 || i>=(int)draft.tiles.size()) return;
+        auto p=draft.tiles[i]; p.row=row; p.col=col;
+        if (!draft.Fits(p,i)) {
+            int target=-1;
+            for (int j=0;j<(int)draft.tiles.size();++j) {
+                auto& q=draft.tiles[j];
+                if (j!=i && row>=q.row && row<q.row+q.height && col>=q.col && col<q.col+q.width) { target=j; break; }
+            }
+            if (target<0) { Message(L"Drop the widget where its full size fits."); return; }
+            auto q=draft.tiles[target];
+            p.row=q.row; p.col=q.col;
+            q.row=draft.tiles[i].row; q.col=draft.tiles[i].col;
+            if (!draft.Fits(p,i,target) || !draft.Fits(q,i,target) ||
+                (p.row<q.row+q.height && q.row<p.row+p.height && p.col<q.col+q.width && q.col<p.col+p.width)) {
+                Message(L"These widgets do not fit in each other's positions."); return;
+            }
+            draft.tiles[target]=q;
+        }
+        draft.tiles[i]=p; selected=i; Draw();
+    }
+    void ResizeGrid(int dy,int dx) {
+        int rows=draft.rows+dy, cols=draft.cols+dx;
+        if (rows<1 || cols<1 || rows>kMaxCells || cols>kMaxCells) {
+            Message(L"Choose between 1 and 16 rows or columns."); return;
+        }
+        for (const auto& tile:draft.tiles) {
+            if (tile.row+tile.height>rows || tile.col+tile.width>cols) {
+                Message(L"Move or remove widgets in the last row or column first."); return;
+            }
+        }
+        draft.rows=rows; draft.cols=cols;
+        Draw();
+    }
+    void PopulateMenu(MenuFlyout const& menu,int row,int col) {
+        menu.Items().Clear();
+        MenuFlyoutSubItem custom,native;
+        custom.Text(L"Custom Widgets"); native.Text(L"Native Widgets");
+        auto item=[&](MenuFlyoutSubItem const& group,Placement tile,const std::wstring& label){
+            MenuFlyoutItem choice; choice.Text(label);
+            choice.IsEnabled(!draft.Contains(tile.id) && draft.Fits(tile));
+            choice.Click([weak=weak_from_this(),tile](auto&&,auto&&){
+                if(auto s=weak.lock(); s && !s->draft.Contains(tile.id) && s->draft.Fits(tile)){
+                    s->draft.tiles.push_back(tile); s->selected=(int)s->draft.tiles.size()-1;
+                    s->canvas.Dispatcher().RunAsync(CoreDispatcherPriority::Normal,[weak]{if(auto session=weak.lock()) session->Draw();});
+                }
+            });
+            group.Items().Append(choice);
+        };
+        for(auto& w:kWidgets) item(custom,{std::wstring(L"custom/")+w.name,w.name,row,col,w.height,w.width},w.name);
+        for(auto& w:cardhost::Catalog()) if(!w.type){
+            auto name=w.title.empty()?w.id:w.title;
+            item(native,{w.id,name,row,col,1,2},w.provider.empty()?name:name+L" ("+w.provider+L")");
+        }
+        if(!native.Items().Size()){
+            MenuFlyoutItem empty;empty.Text(L"No native widgets available");empty.IsEnabled(false);native.Items().Append(empty);
+        }
+        menu.Items().Append(custom);menu.Items().Append(native);
+    }
+    static void Animate(Windows::UI::Composition::Visual const& visual,Vector3 base,
+                        float from,float to,float alphaFrom,float alphaTo) {
+        auto comp=visual.Compositor();
+        auto ease=comp.CreateCubicBezierEasingFunction({0.2f,0.0f},{0.2f,1.0f});
+        auto zoom=comp.CreateVector3KeyFrameAnimation();
+        zoom.InsertKeyFrame(0,{base.x*from,base.y*from,base.z});
+        zoom.InsertKeyFrame(1,{base.x*to,base.y*to,base.z},ease);
+        auto fade=comp.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0,alphaFrom); fade.InsertKeyFrame(1,alphaTo,ease);
+        zoom.Duration(std::chrono::milliseconds(320)); fade.Duration(std::chrono::milliseconds(180));
+        visual.StartAnimation(L"Scale",zoom); visual.StartAnimation(L"Opacity",fade);
+    }
+    void Transition(bool leaving) {
+        auto editor=Hosting::ElementCompositionPreview::GetElementVisual(page);
+        auto batch=editor.Compositor().CreateScopedBatch(Windows::UI::Composition::CompositionBatchTypes::Animation);
+        // Use the same on-screen pivot for every sibling in a split Start layout.
+        // Capture it before any layer moves, and retain it for the reverse transition.
+        if (!leaving) {
+            for(auto& layer:home) {
+                auto center=page.TransformToVisual(layer.element).TransformPoint(
+                    {(float)page.ActualWidth()/2,(float)page.ActualHeight()/2});
+                layer.visual.CenterPoint({center.X,center.Y,0});
+            }
+        }
+        for(auto& layer:home) {
+            Animate(layer.visual,layer.scale,leaving?0.68f:1.f,leaving?1.f:0.68f,
+                    leaving?0.f:layer.opacity,leaving?layer.opacity:0.f);
+        }
+        if(!leaving) editorScale=editor.Scale();
+        editor.CenterPoint({(float)page.ActualWidth()/2,(float)page.ActualHeight()/2,0});
+        Animate(editor,editorScale,leaving?1.f:1.65f,leaving?1.65f:1.f,leaving?1.f:0.f,leaving?0.f:1.f);
+        if(leaving) batch.Completed([weak=weak_from_this()](auto&&,auto&&){if(auto s=weak.lock())s->FinishClose();});
+        batch.End();
+    }
+    void Close() {
+        if(closing || finished) return;
+        closing=true; page.IsHitTestVisible(false); Transition(true);
+    }
+    void FinishClose() {
+        if(finished) return;
+        finished=true;
+        page.Unloaded(unloaded);
+        for (auto& saved:home) {
+            saved.visual.StopAnimation(L"Scale"); saved.visual.StopAnimation(L"Opacity");
+            saved.visual.CenterPoint(saved.center); saved.visual.Scale(saved.scale); saved.visual.Opacity(saved.opacity);
+            saved.element.IsHitTestVisible(saved.hitTest);
+        }
+        home.clear();
+        if (auto parent = host.get()) {
+            uint32_t index;
+            if (parent.Children().IndexOf(viewportLayer,index)) parent.Children().RemoveAt(index);
+        }
+    }
+    void Open(Grid const& widgets) {
+        live=widgets;
+        Grid parent{nullptr};
+        FrameworkElement branch{nullptr}, viewport{nullptr};
+        Grid viewportGrid{nullptr};
+        // The styler puts both scrolling panes in this wrapper. The stock
+        // layout instead exposes the complete list as the AllAppsGrid control.
+        for (DependencyObject node=live; node; node=Media::VisualTreeHelper::GetParent(node)) {
+            auto el=node.try_as<FrameworkElement>();
+            if (!el) continue;
+            if (el.Name()==L"SideBySidePinnedWrapper" && (parent=el.try_as<Grid>())) {
+                branch=nullptr; break;
+            }
+            // Older templates can expose just the scrolling viewport. Its
+            // presenter already has the exact bounds between search and footer.
+            if (el.try_as<ScrollContentPresenter>()) {
+                auto owner=Media::VisualTreeHelper::GetParent(el).try_as<Grid>();
+                if (owner) { viewport=el; viewportGrid=owner; }
+            }
+            if (el.Name()==L"AllAppsGrid") branch=el;
+            if (branch && el!=branch) {
+                parent=el.try_as<Grid>();
+                if (parent) break;
+                branch=el;
+            }
+        }
+        if (!parent && viewportGrid) { parent=viewportGrid; branch=viewport; }
+        if (!parent) { Wh_Log(L"No Start content grid for the widget editor"); return; }
+        for (auto child : parent.Children()) {
+            auto existing=child.try_as<FrameworkElement>();
+            if (existing && existing.Name()==L"WH_WidgetEditor") return;
+        }
+        host=make_weak(parent);
+        viewportLayer.Name(L"WH_WidgetEditor");
+        Grid::SetRowSpan(viewportLayer,std::max(1,(int)parent.RowDefinitions().Size()));
+        Grid::SetColumnSpan(viewportLayer,std::max(1,(int)parent.ColumnDefinitions().Size()));
+        if (branch) {
+            Grid::SetRow(viewportLayer,Grid::GetRow(branch)); Grid::SetColumn(viewportLayer,Grid::GetColumn(branch));
+            Grid::SetRowSpan(viewportLayer,Grid::GetRowSpan(branch)); Grid::SetColumnSpan(viewportLayer,Grid::GetColumnSpan(branch));
+            viewportLayer.Margin(branch.Margin());
+        }
+        Canvas::SetZIndex(viewportLayer,10000);
+        page.TabFocusNavigation(Input::KeyboardNavigationMode::Cycle);
+        page.RequestedTheme(live.ActualTheme());
+        page.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+        page.Padding({24,12,24,12});
+        RowDefinition top; top.Height(GridLengthHelper::Auto()); page.RowDefinitions().Append(top);
+        RowDefinition rest; rest.Height({1,GridUnitType::Star}); page.RowDefinitions().Append(rest);
+        Grid header; Canvas::SetZIndex(header,1); page.Children().Append(header);
+        auto heading=Label(L"Edit widgets",14); heading.HorizontalAlignment(HorizontalAlignment::Left);
+        header.Children().Append(heading);
+        StackPanel actions; actions.Orientation(Orientation::Horizontal);
+        actions.HorizontalAlignment(HorizontalAlignment::Right); header.Children().Append(actions);
+        auto done=Action(L"\uE73E",L"Done",true), discard=Action(L"\uE733",L"Discard",true);
+        done.Click([weak=weak_from_this()](auto&&,auto&&){
+            if(auto session=weak.lock()){
+                if(!SaveLayout(session->draft)){ session->Message(L"Could not save the layout."); return; }
+                RenderLayout(session->live,session->draft); session->Close();
+            }
+        });
+        discard.Click([weak=weak_from_this()](auto&&,auto&&){if(auto session=weak.lock()) session->Close();});
+        CheckBox labels;
+        labels.Content(box_value(L"Show labels")); labels.FontSize(12); labels.MinWidth(0);
+        labels.IsChecked(draft.showLabels);
+        labels.Click([weak=weak_from_this()](auto const& sender,auto&&){
+            if(auto session=weak.lock()) session->draft.showLabels=sender.template as<CheckBox>().IsChecked().Value();
+        });
+        for (Control control : {labels.as<Control>(), done.as<Control>(), discard.as<Control>()}) {
+            control.VerticalAlignment(VerticalAlignment::Center);
+            control.VerticalContentAlignment(VerticalAlignment::Center);
+            control.MinHeight(36);
+            control.Padding({7,8,7,8});
+        }
+        actions.Children().Append(labels);
+        actions.Children().Append(done); actions.Children().Append(discard);
+        ScrollViewer scroller; scroller.HorizontalScrollMode(ScrollMode::Enabled);
+        scroller.VerticalScrollMode(ScrollMode::Enabled);
+        scroller.ZoomMode(ZoomMode::Disabled);
+        scroller.HorizontalScrollBarVisibility(ScrollBarVisibility::Visible);
+        scroller.VerticalScrollBarVisibility(ScrollBarVisibility::Visible);
+        scroller.SizeChanged([](auto const& sender,SizeChangedEventArgs const& e){
+            Media::RectangleGeometry bounds;
+            auto size=e.NewSize(); bounds.Rect({0,0,size.Width,size.Height});
+            sender.template as<ScrollViewer>().Clip(bounds);
+        });
+        Grid::SetRow(scroller,1); page.Children().Append(scroller);
+        canvas.HorizontalAlignment(HorizontalAlignment::Left); canvas.VerticalAlignment(VerticalAlignment::Top);
+        canvas.RowSpacing(gap); canvas.ColumnSpacing(gap);
+        canvas.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+        scroller.HorizontalContentAlignment(HorizontalAlignment::Center);
+        scroller.VerticalContentAlignment(VerticalAlignment::Center);
+        Grid board; board.HorizontalAlignment(HorizontalAlignment::Center); board.VerticalAlignment(VerticalAlignment::Center);
+        for(int i=0;i<3;++i){ RowDefinition r;r.Height(GridLengthHelper::Auto());board.RowDefinitions().Append(r); }
+        for(int i=0;i<2;++i){ ColumnDefinition c;c.Width(GridLengthHelper::Auto());board.ColumnDefinitions().Append(c); }
+        status.FontSize(12); status.Margin({0,0,0,6}); board.Children().Append(status);
+        Grid::SetRow(canvas,1); board.Children().Append(canvas);
+        auto rail=[&](bool columns){
+            StackPanel buttons;
+            buttons.Orientation(columns?Orientation::Vertical:Orientation::Horizontal);
+            buttons.HorizontalAlignment(HorizontalAlignment::Center); buttons.VerticalAlignment(VerticalAlignment::Center);
+            for(int delta:{-1,1}){
+                auto button=Action(columns?(delta<0?L"\uE76B":L"\uE76C"):(delta<0?L"\uE70E":L"\uE70D"),
+                    columns?(delta<0?L"Remove column":L"Add column"):(delta<0?L"Remove row":L"Add row"));
+                button.Click([weak=weak_from_this(),columns,delta](auto&&,auto&&){
+                    if(auto session=weak.lock()) session->ResizeGrid(columns?0:delta,columns?delta:0);
+                });
+                buttons.Children().Append(button);
+            }
+            Grid::SetRow(buttons,columns?1:2); Grid::SetColumn(buttons,columns?1:0);
+            board.Children().Append(buttons);
+        };
+        rail(true); rail(false); scroller.Content(board);
+        auto weak=weak_from_this();
+        Draw();
+        page.KeyDown([weak](auto&&,Input::KeyRoutedEventArgs const& e){
+            if (e.Key()==Windows::System::VirtualKey::Escape) {
+                if (auto session=weak.lock()) { e.Handled(true); session->Close(); }
+            }
+        });
+        for (auto child:parent.Children()) {
+            if ((!branch || child==branch) && child.Visibility()==Visibility::Visible) {
+                auto visual=Hosting::ElementCompositionPreview::GetElementVisual(child);
+                home.push_back({child,visual,visual.Scale(),visual.CenterPoint(),visual.Opacity(),child.IsHitTestVisible()});
+            }
+        }
+        // Canvas contributes no desired size to the shell. Preserve the home
+        // layout so opening the editor cannot enlarge or collapse its viewport.
+        viewportLayer.SizeChanged([weak](auto&&,auto&&){ if(auto s=weak.lock()) s->FitPage(); });
+        viewportLayer.EffectiveViewportChanged([weak](auto&&,EffectiveViewportChangedEventArgs const& e){
+            if(auto s=weak.lock()){
+                s->visible=e.EffectiveViewport(); s->hasViewport=true; s->FitPage();
+            }
+        });
+        editorFrame.RenderTransform(hostCorrection);
+        editorFrame.Children().Append(page);
+        viewportLayer.Children().Append(editorFrame);
+        parent.Children().Append(viewportLayer);
+        for(auto& saved:home) saved.element.IsHitTestVisible(false);
+        viewportLayer.UpdateLayout(); FitPage(); page.UpdateLayout(); Transition(false);
+        unloaded=page.Unloaded([self=shared_from_this()](auto&&,auto&&){ self->FinishClose(); });
+        done.Focus(FocusState::Programmatic);
+    }
+};
+static StackPanel BuildSection(TextBlock const& heading) {
+    StackPanel section;
+    section.Name(L"WH_WidgetSection");
+    // Make the padded sides hit-testable so wheel events reach the page.
+    section.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+    section.Spacing(12);
+    section.Margin({0,12,0,20});
+    Grid bar,widgets;
+    widgets.Name(kRootName); widgets.ColumnSpacing(kColumnGap); widgets.RowSpacing(kRowGap);
+    widgets.HorizontalAlignment(HorizontalAlignment::Left);
+    // The shell can put the heading inset on a nested template rather than on
+    // the Recommended section itself. Measure it in our section's coordinates.
+    section.LayoutUpdated([owner=make_weak(section), reference=make_weak(heading)](auto&&,auto&&){
+        auto panel=owner.get();
+        auto label=reference.get();
+        if (!panel || !label || !label.IsLoaded() || panel.ActualWidth()<=0) return;
+        try {
+            double inset=label.TransformToVisual(panel).TransformPoint({0,0}).X;
+            if (inset<0 || inset>=panel.ActualWidth()/2) return;
+            if (std::abs(panel.Padding().Left-inset)>0.5)
+                panel.Padding({inset,0,inset,0});
+        } catch (hresult_error const&) {}
+    });
+    auto title=Label(L"Widgets",heading.FontSize());
+    title.FontWeight(heading.FontWeight());
+    title.HorizontalAlignment(HorizontalAlignment::Left);
+    bar.Children().Append(title);
+    auto edit=MakeButton(L"Edit widgets");
+    StackPanel caption; caption.Orientation(Orientation::Horizontal); caption.Spacing(6);
+    FontIcon pencil; pencil.FontFamily(Media::FontFamily(L"Segoe Fluent Icons")); pencil.Glyph(L"\uE70F"); pencil.FontSize(14);
+    caption.Children().Append(pencil); caption.Children().Append(Label(L"Edit widgets",13));
+    edit.Content(caption); edit.HorizontalAlignment(HorizontalAlignment::Right);
+    edit.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent())); edit.BorderThickness({0,0,0,0});
+    edit.Click([weak=make_weak(widgets)](auto&&,auto&&){
+        if (auto g=weak.get()) {
+            try { std::make_shared<LayoutEditor>()->Open(g); }
+            catch(hresult_error const& e){ Wh_Log(L"Opening widget editor: %s",e.message().c_str()); }
+        }
+    });
+    bar.Children().Append(edit);
+    ScrollViewer strip;
+    strip.HorizontalScrollMode(ScrollMode::Enabled);
+    strip.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
+    strip.VerticalScrollMode(ScrollMode::Disabled);
+    strip.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+    strip.ZoomMode(ZoomMode::Disabled);
+    // Include gaps in the grid's wheel target. Nested controls get first
+    // chance at the event, and the side padding is outside this route.
+    widgets.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
+    widgets.PointerWheelChanged([weak=make_weak(strip)](auto const&, Input::PointerRoutedEventArgs const& e){
+        auto viewer=weak.get();
+        if (!viewer || viewer.ScrollableWidth()<=0) return;
+        auto props=e.GetCurrentPoint(viewer).Properties();
+        if (props.IsHorizontalMouseWheel()) return;
+        double offset=viewer.HorizontalOffset()-props.MouseWheelDelta()*48.0/WHEEL_DELTA;
+        viewer.ChangeView(std::clamp(offset,0.0,viewer.ScrollableWidth()),nullptr,nullptr,true);
+        e.Handled(true);
+    });
+    strip.Content(widgets);
+    section.Children().Append(bar); section.Children().Append(strip);
+    RenderLayout(widgets,LoadLayout());
+    return section;
+}
+
+// Locate a section boundary using actual ancestors, including templates supplied by stylers.
+static bool InsertSection(FrameworkElement const& recommended, TextBlock const& heading) {
+    auto branch=recommended;
+    while (auto parent=Media::VisualTreeHelper::GetParent(branch)) {
+        auto panel=parent.try_as<Panel>();
+        uint32_t index=0;
+        if (panel && panel.Children().IndexOf(branch,index)) {
+            auto stack=panel.try_as<StackPanel>();
+            auto grid=panel.try_as<Grid>();
+            if (stack && stack.Orientation()==Orientation::Vertical) {
+                auto section=BuildSection(heading);
+                auto margin=branch.Margin(); section.Margin({margin.Left,12,margin.Right,20});
+                stack.Children().InsertAt(index,section);
+                return true;
+            }
+            if (grid && grid.RowDefinitions().Size() && (Grid::GetRow(branch)>0 ||
+                branch.Name()==L"TopLevelSuggestionsRoot" || branch.Name()==L"TopLevelSuggestionsListHeader")) {
+                int row=Grid::GetRow(branch);
+                if (row >= (int)grid.RowDefinitions().Size()) return false;
+                auto section=BuildSection(heading);
+                Grid::SetColumn(section,Grid::GetColumn(branch));
+                Grid::SetColumnSpan(section,Grid::GetColumnSpan(branch));
+                auto margin=branch.Margin(); section.Margin({margin.Left,12,margin.Right,20});
+                RowDefinition def; def.Height(GridLengthHelper::Auto());
+                grid.RowDefinitions().InsertAt(row,def);
+                for (auto child:grid.Children()) {
+                    auto el=child.try_as<FrameworkElement>(); if(!el) continue;
+                    int start=Grid::GetRow(el),span=Grid::GetRowSpan(el);
+                    if(start>=row) Grid::SetRow(el,start+1);
+                    else if(start+span>row) Grid::SetRowSpan(el,span+1);
+                }
+                Grid::SetRow(section,row); grid.Children().Append(section);
+                return true;
+            }
+        }
+        branch=parent.try_as<FrameworkElement>(); if(!branch) break;
+    }
+    return false;
+}
 static void EnsureClips(Grid const& wr) {
     for (auto c : wr.Children()) {
         auto el = c.try_as<FrameworkElement>();
-        if (!el || el.ActualWidth() == 0) continue;
+        if (!el || el.Name()==L"WH_WidgetCaption" || el.ActualWidth() == 0) continue;
         auto vis = Hosting::ElementCompositionPreview::GetElementVisual(el);
-        if (vis.Clip()) continue;
+        auto clip=vis.Clip().try_as<Windows::UI::Composition::RectangleClip>();
+        if (clip && clip.Right()==(float)el.ActualWidth() && clip.Bottom()==(float)el.ActualHeight()) continue;
         Windows::Foundation::Numerics::float2 r{8, 8};
         vis.Clip(vis.Compositor().CreateRectangleClip(0, 0, (float)el.ActualWidth(), (float)el.ActualHeight(), r, r, r, r));
     }
@@ -5368,29 +8254,66 @@ static void UpdateClock(Grid const& wr) {
     if (date.Text() != d) date.Text(d);
 }
 
-static void Apply(UIElement root) {
-    // if (GetAsyncKeyState(VK_F9) & 0x8000) Dump(root, 0);
-    Targets t;
-    Walk(root, t);
-    if (t.header && t.header.Text() != L"Widgets") t.header.Text(L"Widgets");
-    if (t.list && t.list.Visibility() != Visibility::Collapsed) t.list.Visibility(Visibility::Collapsed);
-    if (t.bg && !IsOurs(t.bg)) {
-        t.bg.Background(Media::SolidColorBrush(Windows::UI::Colors::Transparent()));
-        t.bg.Child(BuildRoot());
+// Sample the actual CategoryControl face, excluding its caption. Coordinates
+// relative to the widget grid account for independent scaling of the two panes.
+static void CategoryFaces(DependencyObject const& node,Grid const& widgets,
+                          std::vector<Windows::Foundation::Rect>& faces) {
+    if(faces.size()>=12 || node==widgets) return;
+    if(auto grid=node.try_as<Grid>(); grid && grid.Name()==L"RootGrid") {
+        auto owner=Media::VisualTreeHelper::GetParent(grid);
+        if(owner && std::wstring_view(get_class_name(owner)).ends_with(L".CategoryControl")) {
+            for(auto child:grid.Children()) {
+                auto face=child.try_as<Border>();
+                if(!face || face.Visibility()!=Visibility::Visible || face.ActualWidth()<1) continue;
+                auto rect=face.TransformToVisual(widgets).TransformBounds(
+                    {0,0,(float)face.ActualWidth(),(float)face.ActualHeight()});
+                if(rect.Width>=48 && std::abs(rect.Width-rect.Height)<3) {
+                    faces.push_back(rect); break;
+                }
+            }
+            return;
+        }
     }
-    Grid wr{nullptr};
-    if (t.bg) wr = t.bg.Child().try_as<Grid>();
-    if (!wr || wr.Name() != kRootName || wr.ActualWidth() == 0) return;
+    for(int i=0,n=Media::VisualTreeHelper::GetChildrenCount(node);i<n && faces.size()<12;++i)
+        CategoryFaces(Media::VisualTreeHelper::GetChild(node,i),widgets,faces);
+}
+static void MatchCategoryGrid(UIElement const& root,Grid const& widgets) {
+    if(!unbox_value_or<bool>(widgets.Tag(),true)) return;
+    static thread_local ULONGLONG next=0;
+    auto now=GetTickCount64(); if(now<next) return;
+    next=now+5000;
+    std::vector<Windows::Foundation::Rect> faces;
+    CategoryFaces(root,widgets,faces);
+    if(faces.empty()) return;
+    double side=faces.front().Width;
+    double horizontal=10000,vertical=10000;
+    for(auto& a:faces) for(auto& b:faces) {
+        if(std::abs(a.Y-b.Y)<2 && b.X-a.X>=side-1)
+            horizontal=std::min(horizontal,(double)(b.X-a.X)-side);
+        if(std::abs(a.X-b.X)<2 && b.Y-a.Y>=side-1)
+            vertical=std::min(vertical,(double)(b.Y-a.Y)-side);
+    }
+    for(auto col:widgets.ColumnDefinitions()) if(std::abs(col.Width().Value-side)>0.5) col.Width({side,GridUnitType::Pixel});
+    for(auto row:widgets.RowDefinitions()) if(std::abs(row.Height().Value-side-kCaptionBand)>0.5) row.Height({side+kCaptionBand,GridUnitType::Pixel});
+    if(horizontal>=0 && horizontal<side) widgets.ColumnSpacing(horizontal);
+    if(vertical>=0 && vertical<side) widgets.RowSpacing(std::max(0.0,vertical-kCaptionBand));
+}
 
-    EnsureClips(wr);
-    UpdateClock(wr);
-
-    // widgets left edge = heading text margin minus the container's own margin
-    if (t.header) {
-        auto pc = Media::VisualTreeHelper::GetParent(t.bg).try_as<FrameworkElement>();
-        double want = t.header.Margin().Left - (pc ? pc.Margin().Left : 0);
-        auto m = wr.Margin();
-        if (m.Left != want) { m.Left = want; wr.Margin(m); }
+static void Apply(UIElement root) {
+    auto section=FindNamed(root,L"WH_WidgetSection").try_as<StackPanel>();
+    if (!section) {
+        auto heading=FindNamed(root,L"TopLevelSuggestionsListHeaderText").try_as<TextBlock>();
+        if (!heading) return;
+        auto anchor=FindNamed(root,L"TopLevelSuggestionsRoot");
+        if (!anchor) anchor=FindNamed(root,L"TopLevelSuggestionsListHeader");
+        if (anchor) InsertSection(anchor,heading);
+        return;
+    }
+    auto widgets=section.Children().GetAt(1).as<ScrollViewer>().Content().as<Grid>();
+    if (widgets && widgets.ActualWidth()>0) {
+        MatchCategoryGrid(root,widgets);
+        EnsureClips(widgets);
+        UpdateClock(widgets);
     }
 }
 
@@ -5453,15 +8376,18 @@ BOOL Wh_ModInit() {
     sysstats::LoadSettings();
 
     if (!g_isStartHost) {
-        // explorer.exe: only the stats collector lives here
+        // Explorer hosts the stats collector and the wallpaper folder dialog.
         Wh_Log(L"Init in explorer.exe (stats collector)");
-        return sysstats::Start(false);
+        if (!sysstats::Start(false)) return FALSE;
+        wallpaper::pickerThread = std::thread(wallpaper::PickerWorker);
+        return TRUE;
     }
 
     Wh_Log(L"Init in the Start menu process");
     weatherw::LoadSettings();
     g_thread = std::thread(Worker);
     sysstats::Start(true);
+    lyrics::LoadSettings();
     mediaw::Start();
     weatherw::Start();
     cardhost::Start();
@@ -5470,16 +8396,22 @@ BOOL Wh_ModInit() {
 
 void Wh_ModSettingsChanged() {
     sysstats::LoadSettings();
-    if (g_isStartHost) weatherw::SettingsChanged();
+    if (g_isStartHost) {
+        lyrics::LoadSettings();
+        weatherw::SettingsChanged();
+        ++wallpaper::settingsVersion;
+    }
 }
 
 void Wh_ModUninit() {
     if (!g_isStartHost) {
+        wallpaper::StopPicker();
         sysstats::Stop();
         return;
     }
     g_qlStop = true;
     g_stop = true;
+    lyrics::Stop();
     weatherw::Stop();
     mediaw::Stop();
     sysstats::Stop();
