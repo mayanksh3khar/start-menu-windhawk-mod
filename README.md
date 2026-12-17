@@ -8,11 +8,11 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 **Dark mode**
 
-![Start menu widget grid in dark mode](screenshots/Screenshot%202026-12-17%20231854.png)
+![Start menu widget grid in dark mode](https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/refs/heads/main/screenshots/Screenshot%202026-12-17%20231854.png)
 
 **Light mode**
 
-![Start menu widget grid in light mode](screenshots/Screenshot%202026-12-17%20231914.png)
+![Start menu widget grid in light mode](https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/refs/heads/main/screenshots/Screenshot%202026-12-17%20231914.png)
 
 ## Set up your layout
 
