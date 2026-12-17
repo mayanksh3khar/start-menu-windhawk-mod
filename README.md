@@ -94,11 +94,20 @@ The mod checks ownership, permissions and exact file hashes before loading. If t
 
 Re-enable the mod and choose **Edit widgets** > **Native Widgets**. Choose a widget and select **Done** to register it with Windows. **Discard** cancels the edit.
 
-Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Disabling the mod keeps saved widgets. Before uninstalling, remove native widgets and save while the Widgets service is available. Windows may retain instances after failed deletion requests.
+Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. On disable or uninstall, the mod asks Windows to delete its native widget instances and releases the Adaptive Cards libraries when safe. Re-enabling recreates widgets from the saved layout. Provider-specific settings may reset. Windows may retain instances if the service is unavailable or deletion fails.
 
 ### Remove or reinstall the libraries
 
-Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` and `AdaptiveCards.Rendering.Uwp.dll` from `%ProgramFiles%\StartMenuWidgets.AdaptiveCards`, then remove the folder if empty. To reinstall, repeat either installation method.
+Disable or uninstall the mod first. Open **PowerShell as administrator** and run these commands together. They briefly close Start and delete the entire `StartMenuWidgets.AdaptiveCards` folder.
+
+```powershell
+Set-Location -LiteralPath $env:ProgramFiles -ErrorAction Stop
+Stop-Process -Name StartMenuExperienceHost -Force
+Remove-Item -LiteralPath "$env:ProgramFiles\StartMenuWidgets.AdaptiveCards" -Recurse -Force
+Start-Process "$env:windir\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+```
+
+To reinstall, repeat either installation method.
 
 ## Privacy and network usage
 
@@ -118,6 +127,6 @@ Downloaded desktop backgrounds go in the **Wallpaper** subfolder. Before uninsta
 
 ## Changes to Windows settings
 
-Quick Toggle can change Wi-Fi, Bluetooth, airplane mode, dark mode, the power plan, mute and audio output. **Night light** opens Windows Settings. Audio Mixer can change app volumes and default audio devices. **Apply** changes your desktop wallpaper. These choices remain in effect after you disable or uninstall the mod.
+Quick Toggle can change Wi-Fi, Bluetooth, airplane mode, dark mode, the power plan, mute and audio output. **Night light** directly updates the current user’s Windows CloudStore registry data on recognized formats. Audio Mixer can change app volumes. Selecting an output in either widget changes the Windows default for multimedia, system sounds and communications. **Apply** changes your desktop wallpaper. These choices remain in effect after you disable or uninstall the mod.
 
 **Recycle Bin** requires a second click within four seconds to empty it. This permanently removes the items in the bin.
