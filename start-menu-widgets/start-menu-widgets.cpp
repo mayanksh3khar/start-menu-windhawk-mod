@@ -16,6 +16,16 @@
 
 Build your own Start menu layout with **20 custom widgets** and **native Windows widgets**. Keep your tasks, music controls, and PC stats together.
 
+## Previews
+
+**Dark mode**
+
+![Start menu widget grid in dark mode](https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/screenshots/Screenshot%202026-12-17%20231854.png)
+
+**Light mode**
+
+![Start menu widget grid in light mode](https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/screenshots/Screenshot%202026-12-17%20231914.png)
+
 ## Set up your layout
 
 1. Open Start and select **Edit widgets** next to the **Widgets** heading.
@@ -63,9 +73,20 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 - **RAM** shows how much memory your PC is using.
 - **Network** shows current download and upload speeds.
 
-## Native widgets
+## Native Windows widgets
 
-Choose **Native Widgets** in the widget picker to see which Windows widgets your installed apps provide. Add them alongside your custom widgets in the same grid.
+To add widgets from installed apps, such as **Phone Link**, install the Microsoft Adaptive Cards libraries once. You can skip this step if you only use custom widgets.
+
+1. Disable **Start Menu Widgets** in Windhawk.
+2. Open **PowerShell** and run the command below. Approve the administrator prompt if it appears.
+
+```powershell
+iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/scripts/install-adaptive-cards.ps1')
+```
+
+The [setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/main/scripts/install-adaptive-cards.ps1) downloads both libraries from NuGet into `%ProgramData%\AdaptiveCards`.
+
+When you see **Adaptive Cards installed**, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**.
 */
 // ==/WindhawkModReadme==
 
