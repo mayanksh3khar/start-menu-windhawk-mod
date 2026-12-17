@@ -8,8 +8,8 @@
 // @include         StartMenuExperienceHost.exe
 // @include         explorer.exe
 // @architecture    x86-64
-// @compilerOptions -DWINRT_NO_MAKE_DETECTION -DWINRT_NO_MODULE_LOCK -lole32 -loleaut32 -lruntimeobject -lcomctl32 -lwinmm -lshell32 -lgdi32 -ldwmapi -lwinhttp -lpdh -ldxgi -ladvapi32 -lws2_32 -lusp10 -ldwrite -lpowrprof -luuid -DWIN32_LEAN_AND_MEAN
-// @license         GPL-v3
+// @compilerOptions -lbcrypt -lole32 -loleaut32 -lruntimeobject -lcomctl32 -lwinmm -lshell32 -lgdi32 -ldwmapi -lwinhttp -lpdh -ldxgi -ladvapi32 -lws2_32 -lusp10 -ldwrite -lpowrprof -luuid -DWIN32_LEAN_AND_MEAN
+// @license         GPL-3.0-or-later
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -24,17 +24,17 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 **Dark mode**
 
-![Start menu widget grid in dark mode](https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/screenshots/Screenshot%202026-12-17%20231854.png)
+![Start menu widget grid in dark mode](https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/refs/heads/main/screenshots/Screenshot%202026-12-17%20231854.png)
 
 **Light mode**
 
-![Start menu widget grid in light mode](https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/screenshots/Screenshot%202026-12-17%20231914.png)
+![Start menu widget grid in light mode](https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/refs/heads/main/screenshots/Screenshot%202026-12-17%20231914.png)
 
 ## Set up your layout
 
 1. Open Start and select **Edit widgets** next to the **Widgets** heading.
 2. Choose a grid size, add widgets, and arrange the tiles.
-3. Select **Save** to keep your layout.
+3. Select **Done** to keep your layout.
 
 ## Custom widgets
 
@@ -79,36 +79,42 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 ## Native Windows widgets (optional)
 
-Custom widgets work without this setup. To add Windows widgets such as **Phone Link**, disable the mod in Windhawk and choose one installation method below.
+Custom widgets need no extra setup. For native widgets such as **Phone Link**, disable the mod and install the two x64 libraries below. If you used the older installer, reinstall once. The mod no longer loads libraries from ProgramData or a custom folder.
 
 ### Install with PowerShell
 
-[Review the setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1), then run this command in PowerShell. Approve the administrator prompt if it appears.
+[Review the installer](https://github.com/mayanksh3khar/start-menu-windhawk-mod/blob/c4e942741ac5aec09893545b745fdd4c961e2338/scripts/install-adaptive-cards.ps1), then run this command in 64-bit PowerShell and approve the administrator prompt.
 
 ```powershell
-iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1')
+iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/c4e942741ac5aec09893545b745fdd4c961e2338/scripts/install-adaptive-cards.ps1')
 ```
 
-The script downloads the latest stable versions of both Adaptive Cards packages from NuGet. Wait for **Adaptive Cards installed** before re-enabling the mod.
+The installer checks each DLL's SHA-256 hash and Microsoft signature. Wait for **Adaptive Cards installed**. If the destination already exists, follow the removal steps before reinstalling.
 
 ### Install manually
 
-1. Download the latest stable package from each NuGet page using **Download package** — [AdaptiveCards.ObjectModel.Uwp](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/) and [AdaptiveCards.Rendering.Uwp](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/).
-2. Change each file extension from `.nupkg` to `.zip`. In File Explorer, open `%ProgramData%` and create the `AdaptiveCards` folder if needed.
-3. Extract each archive into its own folder inside `AdaptiveCards`, using the package names below without version numbers. Keep the folder structure intact.
+1. Download [AdaptiveCards.ObjectModel.Uwp 1.2.3](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/1.2.3) and [AdaptiveCards.Rendering.Uwp 3.2.9](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/3.2.9) from NuGet. Rename each `.nupkg` to `.zip` and extract it.
+2. From each package's `runtimes\win10-x64\native` folder, copy just the matching DLL to a new folder named `StartMenuWidgets.AdaptiveCards` under `%ProgramFiles%`. Use a copy, not a move, so the files inherit the protected folder permissions.
+3. In an administrator PowerShell window, set the owner of the new folder and both files to Administrators.
 
-Check that these files exist under `%ProgramData%\AdaptiveCards` (paths shown relative to that folder).
+```powershell
+$dir = Join-Path $env:ProgramFiles 'StartMenuWidgets.AdaptiveCards'
+icacls $dir /setowner '*S-1-5-32-544'
+icacls "$dir\AdaptiveCards.ObjectModel.Uwp.dll" /setowner '*S-1-5-32-544'
+icacls "$dir\AdaptiveCards.Rendering.Uwp.dll" /setowner '*S-1-5-32-544'
+```
 
-- `AdaptiveCards.ObjectModel.Uwp\runtimes\win10-x64\native\AdaptiveCards.ObjectModel.Uwp.dll`
-- `AdaptiveCards.Rendering.Uwp\runtimes\win10-x64\native\AdaptiveCards.Rendering.Uwp.dll`
+The mod checks ownership, permissions and exact file hashes before loading. If these checks fail, use the installer above.
 
-### Add a Windows widget
+### Add and remove widgets
 
-After either installation method, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**. Available widgets depend on your installed apps.
+Re-enable the mod and choose **Edit widgets** > **Native Widgets**. Choose a widget and select **Done** to register it with Windows. **Discard** cancels the edit.
+
+Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Disabling the mod keeps saved widgets. Before uninstalling, remove native widgets and save while the Widgets service is available. Windows may retain instances from earlier versions or failed deletion requests.
 
 ### Remove or reinstall the libraries
 
-Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the mod first. If no other apps or mods use these libraries, delete the two package folders listed above from `%ProgramData%\AdaptiveCards`. Remove the parent folder only if it is empty. For a clean reinstall, repeat either installation method.
+Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` and `AdaptiveCards.Rendering.Uwp.dll` from `%ProgramFiles%\StartMenuWidgets.AdaptiveCards`, then remove the folder if empty. The older `%ProgramData%\AdaptiveCards` installation is left untouched. Remove its package folders only if no other software uses them. To reinstall, repeat either installation method.
 
 ## Privacy and network usage
 
@@ -164,9 +170,6 @@ Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the m
     #! $format: slider
   $name: Spotify lyrics
   $description: Requires Spotify desktop with Spicetify and ivLyrics installed, overlay output enabled.
-- cardLibraryFolder: "%ProgramData%\\AdaptiveCards"
-  $name: Adaptive Cards library folder
-  $description: Folder containing the AdaptiveCards.ObjectModel.Uwp and AdaptiveCards.Rendering.Uwp DLLs for this architecture.
 - networkAdapter: ""
   $name: Network adapter filter
   $description: Leave empty to add up all physical adapters. Otherwise enter part of an adapter name, for example I211 or Wi-Fi.
@@ -210,6 +213,8 @@ Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the m
 #include <pdhmsg.h>
 #include <dxgi.h>
 #include <sddl.h>
+#include <aclapi.h>
+#include <bcrypt.h>
 #include <winhttp.h>
 
 #include <winrt/Windows.Foundation.h>
@@ -290,6 +295,7 @@ Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the m
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace winrt;
@@ -300,6 +306,13 @@ using namespace winrt::Windows::ApplicationModel::Core;
 
 static std::atomic<bool> g_stop{false};
 static std::atomic<bool> g_smoothAnimation{true};
+
+// Host process exit skips Wh_ModUninit. Never join workers or release UI/COM
+// resources from CRT teardown. Normal unload still drains each owner explicitly.
+static void JoinWorker(std::optional<std::thread>& worker) {
+    if (worker && worker->joinable()) worker->join();
+    worker.reset();
+}
 
 // Keep event sources weak so rebuilding a tile can still release it.
 namespace lifetime {
@@ -320,7 +333,7 @@ static void TrackTile(FrameworkElement const& owner, Cleanup stop) {
 }
 static thread_local std::vector<weak_ref<MenuFlyout>> menus;
 static std::mutex jobsLock;
-static std::vector<std::future<void>> jobs;
+[[clang::no_destroy]] static std::vector<std::future<void>> jobs;
 static void Track(std::future<void> job) {
     std::lock_guard lock(jobsLock);
     jobs.push_back(std::move(job));
@@ -1568,8 +1581,8 @@ static std::mutex g_qlMu;
 static std::vector<std::wstring> g_recent;              // keys, most recent first
 static std::map<std::wstring, AppInfo> g_apps;          // key -> info
 static std::map<std::wstring, IconData> g_icons;
-static std::atomic<bool> g_qlStarted{false}, g_qlStop{false};
-static std::thread g_qlThread;
+static std::atomic<bool> g_qlStop{false};
+[[clang::no_destroy]] static std::optional<std::thread> g_qlThread;
 static std::mutex g_qlWaitMu;
 static std::condition_variable g_qlWake;
 static uint64_t g_qlRevision = 0; // protected by g_qlMu
@@ -1993,22 +2006,11 @@ static void QlTracker() {
     CoUninitialize();
 }
 
-// focus the app's window if it's open
-static void ForceForeground(HWND h) {
-    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-    HWND fg = GetForegroundWindow();
-    DWORD ft = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-    DWORD me = GetCurrentThreadId();
-    bool attached = ft && ft != me && AttachThreadInput(me, ft, TRUE);
-    BringWindowToTop(h);
+// Respect the foreground policy without coupling input queues or sending keys.
+static void RequestForeground(HWND h) {
+    if (!IsWindow(h)) return;
+    if (IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
     SetForegroundWindow(h);
-    if (attached) AttachThreadInput(me, ft, FALSE);
-    if (GetForegroundWindow() != h) {
-        // last resort: a synthetic Alt tap makes Windows allow the focus change
-        keybd_event(VK_MENU, 0, 0, 0);
-        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
-        SetForegroundWindow(h);
-    }
 }
 
 // focus the app's window if it's open; otherwise launch it and focus it once its window appears
@@ -2025,7 +2027,7 @@ static void ActivateApp(std::wstring key) {
     QlFindCtx ctx{&app, nullptr};
     EnumWindows(QlFindProc, (LPARAM)&ctx);
     if (ctx.found) {
-        ForceForeground(ctx.found);
+        RequestForeground(ctx.found);
         CoUninitialize();
         return;
     }
@@ -2044,7 +2046,7 @@ static void ActivateApp(std::wstring key) {
         EnumWindows(QlFindProc, (LPARAM)&ctx);
         if (ctx.found) {
             Sleep(150);                 // let the app finish showing itself
-            ForceForeground(ctx.found);
+            RequestForeground(ctx.found);
             break;
         }
     }
@@ -2065,7 +2067,11 @@ static void WireQuickLaunch(FrameworkElement const& r) {
     auto grid = Get<Grid>(r, L"QlGrid");
     auto empty = Get<UIElement>(r, L"QlEmpty");
     if (!grid || !empty) return;
-    if (!g_qlStarted.exchange(true)) g_qlThread = std::thread(QlTracker);
+    {
+        std::lock_guard lock(g_qlWaitMu);
+        if (g_qlStop) return;
+        if (!g_qlThread) g_qlThread.emplace(QlTracker);
+    }
 
     const int width = Grid::GetColumnSpan(r), height = Grid::GetRowSpan(r);
     const bool square = width == 2 && height == 2;
@@ -3566,12 +3572,13 @@ static void SetVisible(bool active) {
 static HANDLE g_thread = nullptr;
 
 static std::mutex g_sessionLock;
-static GlobalSystemMediaTransportControlsSession g_session{nullptr};
+[[clang::no_destroy]] static GlobalSystemMediaTransportControlsSession g_session{nullptr};
 static std::wstring g_selectedPlayer;
 static ULONGLONG g_lastSeek = 0;
 
 static std::mutex g_widgetLock;
-static Ui g_w;
+// RemoveWidgets clears this on its XAML thread. Keep an empty Ui for late events.
+[[clang::no_destroy]] static Ui g_w;
 static std::wstring g_appliedArtKey;
 static int g_appliedHasArt = -1;
 static int g_appliedLight = -1;
@@ -4242,7 +4249,7 @@ static Config g_cfg;
 static std::atomic<int> g_cfgVersion{0};
 
 static std::mutex g_widgetLock;
-static std::map<std::pair<DWORD,std::wstring>,Ui> g_views;
+[[clang::no_destroy]] static std::map<std::pair<DWORD,std::wstring>,Ui> g_views;
 
 static void Detach(const std::wstring& id) {
     std::lock_guard guard(g_widgetLock);
@@ -4889,7 +4896,7 @@ static void Stop() {
 
 
 // ===========================================================================
-// Card host: shows a REAL Windows widget (Phone Link by default) inside a tile.
+// Card host: shows a Windows widget selected by the user inside a tile.
 // The mod registers as a widget host with the Windows widget service, creates the
 // widget, reads its Adaptive Card template + data, expands the template and draws
 // the card. The picker uses definition IDs from the installed widget catalog.
@@ -5664,7 +5671,19 @@ static HRESULT AwaitAsync(ComUnknown* op, DWORD timeoutMs) {
     return hr;
 }
 
-static IWidgetHostABI* ConnectHost() {
+// The Widgets service can retain marshaled references after a host is released
+// or an event is revoked. Disconnect each local object while its worker still
+// owns a reference and COM is initialized, including on registration failure.
+struct DisconnectAndRelease {
+    void operator()(ComUnknown* object) const noexcept {
+        HRESULT hr = CoDisconnectObject(object, 0);
+        if (FAILED(hr)) Wh_Log(L"CardHost: disconnect failed (0x%08X)", (unsigned)hr);
+        object->Release();
+    }
+};
+using HostContextPtr = std::unique_ptr<HostContextObj, DisconnectAndRelease>;
+
+static IWidgetHostABI* ConnectHost(HostContextPtr& context) {
     ComUnknown* unk = nullptr;
     HRESULT hr = CoCreateInstance(kClsidHostMgr, nullptr, CLSCTX_LOCAL_SERVER, kIidIUnknown, (void**)&unk);
     if (FAILED(hr) || !unk) {
@@ -5678,15 +5697,15 @@ static IWidgetHostABI* ConnectHost() {
         Wh_Log(L"CardHost: widget host interface not available (0x%08X)", (unsigned)hr);
         return nullptr;
     }
-    HostContextObj* ctx = new HostContextObj();
-    WindowsCreateString(kHostId, (UINT32)wcslen(kHostId), &ctx->id);
-    hr = host->put_HostContext(ctx);
-    ctx->Release();   // the service keeps its own reference
+    HostContextPtr ctx(new HostContextObj());
+    hr = WindowsCreateString(kHostId, (UINT32)wcslen(kHostId), &ctx->id);
+    if (SUCCEEDED(hr)) hr = host->put_HostContext(ctx.get());
     if (FAILED(hr)) {
         Wh_Log(L"CardHost: registering as a widget host failed (0x%08X)", (unsigned)hr);
         host->Release();
         return nullptr;
     }
+    context = std::move(ctx);
     Wh_Log(L"CardHost: registered as a widget host");
     return host;
 }
@@ -5696,15 +5715,20 @@ static IWidgetABI* EnsureWidget(IWidgetHostABI* host, const std::wstring& defId,
     IWidgetABI* found = nullptr;
     UINT32 n = 0;
     IWidgetABI** ws = nullptr;
-    if (SUCCEEDED(host->GetWidgets(&n, &ws)) && ws) {
+    // A transient enumeration failure is not evidence that no instance exists.
+    if (FAILED(host->GetWidgets(&n, &ws)) || (n && !ws)) return nullptr;
+    bool complete = true;
+    if (ws) {
         for (UINT32 i = 0; i < n; i++) {
-            if (!ws[i]) continue;
+            if (!ws[i]) { complete = false; continue; }
             HSTRING def = nullptr;
             bool match = false;
             if (SUCCEEDED(ws[i]->get_DefinitionId(&def)) && def) {
-                match = HStr(def) == defId;
-                WindowsDeleteString(def);
+                match = LowerW(HStr(def)) == LowerW(defId);
+            } else {
+                complete = false;
             }
+            if (def) WindowsDeleteString(def);
             if (match && !found) found = ws[i];
             else ws[i]->Release();
         }
@@ -5714,6 +5738,7 @@ static IWidgetABI* EnsureWidget(IWidgetHostABI* host, const std::wstring& defId,
         Wh_Log(L"CardHost: reusing the existing widget");
         return found;
     }
+    if (!complete) return nullptr;
     HSTRING d = MakeHs(defId.c_str());
     void* op = nullptr;
     HRESULT hr = host->CreateWidgetAsync(d, size, &op);
@@ -5895,13 +5920,7 @@ static const GUID kIidExecuteAction = {0x16FF2257, 0xD886, 0x58AD, {0xAD, 0xAE, 
 static const GUID kIidSubmitAction = {0x54F42ECB, 0xF10C, 0x5AA2, {0xBD, 0x78, 0x9D, 0x6A, 0xBA, 0x2D, 0x73, 0x6F}};
 static const GUID kIidOpenUrlAction = {0xB47A990B, 0x7EA6, 0x54DB, {0x80, 0x96, 0x61, 0x13, 0x4E, 0x92, 0xF4, 0x12}};
 
-#if defined(_M_ARM64) || defined(__aarch64__)
-static const wchar_t* kArch = L"arm64";
-#else
-static const wchar_t* kArch = L"x64";
-#endif
-
-static std::wstring g_libFolder;   // set from the settings in Start()
+static std::wstring g_libFolder;
 static int g_sizeOverride = -1;            // -1 = follow the tile, otherwise from the settings
 
 // ---- hand-written ABI (order = metadata order in the two .winmd files) ----
@@ -6010,7 +6029,7 @@ struct Tile : std::enable_shared_from_this<Tile> {
 };
 
 static std::mutex g_tilesLock;
-static std::vector<std::shared_ptr<Tile>> g_tiles;
+[[clang::no_destroy]] static std::vector<std::shared_ptr<Tile>> g_tiles;
 
 static void PostAction(Tile& t, const std::wstring& verb, const std::wstring& data) {
     {
@@ -6181,13 +6200,74 @@ static std::wstring HostConfigJson(bool light) {
     return j;
 }
 
-// "<folder>\<package>\runtimes\win10-<arch>\native\<dll>" (NuGet layout) or "<folder>\<dll>"
-static std::wstring FindLib(const wchar_t* package, const wchar_t* dll) {
-    std::wstring a = g_libFolder + L"\\" + package + L"\\runtimes\\win10-" + kArch + L"\\native\\" + dll;
-    if (GetFileAttributesW(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a;
-    std::wstring b = g_libFolder + L"\\" + dll;
-    if (GetFileAttributesW(b.c_str()) != INVALID_FILE_ATTRIBUTES) return b;
-    return L"";
+// Only the two pinned x64 binaries in the administrator-managed installation
+// are accepted. Do not search ProgramData, user settings or the working directory.
+static bool TrustedPrincipal(PSID sid) {
+    if (!sid || !IsValidSid(sid)) return false;
+    if (IsWellKnownSid(sid, WinLocalSystemSid) ||
+        IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) return true;
+    PSID installer = nullptr;
+    if (!ConvertStringSidToSidW(
+            L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            &installer)) return false;
+    bool equal = EqualSid(sid, installer);
+    LocalFree(installer);
+    return equal;
+}
+
+static bool TrustedAcl(HANDLE file) {
+    PSID owner = nullptr;
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) return false;
+    bool ok = TrustedPrincipal(owner) && acl && IsValidAcl(acl);
+    for (DWORD i = 0; ok && i < acl->AceCount; ++i) {
+        void* raw = nullptr;
+        if (!GetAce(acl, i, &raw)) { ok = false; break; }
+        auto header = static_cast<ACE_HEADER*>(raw);
+        if ((header->AceFlags & INHERIT_ONLY_ACE) || header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) { ok = false; break; }
+        auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
+        constexpr DWORD readOnly = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | GENERIC_READ | GENERIC_EXECUTE;
+        if ((ace->Mask & ~readOnly) && !TrustedPrincipal(&ace->SidStart)) ok = false;
+    }
+    LocalFree(descriptor);
+    return ok;
+}
+
+static winrt::handle OpenProtected(const std::wstring& path, bool directory) {
+    HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) return {};
+    winrt::handle file{raw};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(raw, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != directory ||
+        (!directory && info.nNumberOfLinks != 1) || !TrustedAcl(raw)) return {};
+    return file;
+}
+
+static bool MatchesLibrary(HANDLE file, const char* expected) {
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 || size.QuadPart > 8 * 1024 * 1024)
+        return false;
+    std::vector<BYTE> bytes(static_cast<size_t>(size.QuadPart));
+    DWORD count = 0;
+    if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) ||
+        count != bytes.size()) return false;
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return false;
+    BYTE digest[32]{};
+    auto status = BCryptHash(alg, nullptr, 0, bytes.data(), count, digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(alg, 0);
+    if (status < 0) return false;
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (BYTE b : digest) {
+        if (*expected++ != hex[b >> 4] || *expected++ != hex[b & 15]) return false;
+    }
+    return *expected == '\0';
 }
 
 static bool InitializeRenderer() {
@@ -6200,13 +6280,22 @@ static bool InitializeRenderer() {
         return false;
     };
 
-    std::wstring om = FindLib(L"AdaptiveCards.ObjectModel.Uwp", L"AdaptiveCards.ObjectModel.Uwp.dll");
-    std::wstring rd = FindLib(L"AdaptiveCards.Rendering.Uwp", L"AdaptiveCards.Rendering.Uwp.dll");
-    if (om.empty() || rd.empty()) return fail(L"Adaptive Cards DLLs not found in " + g_libFolder);
-    if (!g_hObjectModel) g_hObjectModel = LoadLibraryExW(om.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!g_hObjectModel) return fail(L"cannot load the ObjectModel dll (error " + std::to_wstring(GetLastError()) + L")");
-    if (!g_hRendering) g_hRendering = LoadLibraryExW(rd.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!g_hRendering) return fail(L"cannot load the Rendering dll (error " + std::to_wstring(GetLastError()) + L")");
+    // Keep the directory and both files open without delete/write sharing through loading.
+    if (g_libFolder.empty()) return fail(L"Cannot locate Program Files.");
+    auto folder = OpenProtected(g_libFolder, true);
+    if (!folder) return fail(L"Install the protected Adaptive Cards libraries. See Details.");
+    auto om = g_libFolder + L"\\AdaptiveCards.ObjectModel.Uwp.dll";
+    auto rd = g_libFolder + L"\\AdaptiveCards.Rendering.Uwp.dll";
+    auto model = OpenProtected(om, false);
+    auto renderer = OpenProtected(rd, false);
+    if (!model || !renderer ||
+        !MatchesLibrary(model.get(), "EA6BCDA30FD38ED2CC0D99FEE96E88CD468FDC53800BE0B6E63100F361951DBE") ||
+        !MatchesLibrary(renderer.get(), "BEEFE86EB94DEBEBF0DFC216C27AD8BEE48A1DDC10CB50CC204707EDDF802C45"))
+        return fail(L"Adaptive Cards security check failed. Reinstall using Details.");
+    if (!g_hObjectModel) g_hObjectModel = LoadLibraryExW(om.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!g_hObjectModel) return fail(L"Cannot load ObjectModel (error " + std::to_wstring(GetLastError()) + L")");
+    if (!g_hRendering) g_hRendering = LoadLibraryExW(rd.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!g_hRendering) return fail(L"Cannot load Rendering (error " + std::to_wstring(GetLastError()) + L")");
 
     auto getFactory = (PFN_GetFactory)GetProcAddress(g_hRendering, "DllGetActivationFactory");
     if (!getFactory) return fail(L"the Rendering dll has no activation entry point");
@@ -6505,14 +6594,97 @@ static void LogCatalog(std::vector<WidgetInfo> const& list) {
     }
 }
 
+// Layout edits are previews until the storage write succeeds. The Widgets
+// service shares one instance per definition, including legacy copies.
+static std::mutex g_layoutLock, g_instanceLock;
+static std::set<std::wstring> g_savedNative;
+static std::map<std::wstring, unsigned> g_pendingDeletes;
+
+static bool SavedNative(const std::wstring& key) {
+    std::lock_guard guard(g_layoutLock);
+    return g_savedNative.contains(LowerW(WidgetTypeId(key)));
+}
+
+static void CommitNativeLayout(std::set<std::wstring> next) {
+    {
+        std::lock_guard guard(g_layoutLock);
+        for (const auto& key : g_savedNative)
+            if (!next.contains(key)) g_pendingDeletes[key] = 0;
+        for (const auto& key : next) g_pendingDeletes.erase(key);
+        g_savedNative.swap(next);
+    }
+    std::lock_guard guard(g_tilesLock);
+    for (const auto& tile : g_tiles)
+        if (tile->actionEvent) SetEvent(tile->actionEvent);
+}
+
+// Only enumerate instances belonging to this mod's host. Serialize the
+// service calls with EnsureWidget, never with the UI's layout/storage lock.
+static void DeleteRemovedWidgets() {
+    std::set<std::wstring> removed;
+    {
+        std::lock_guard guard(g_layoutLock);
+        for (const auto& [key, attempts] : g_pendingDeletes) removed.insert(key);
+    }
+    if (removed.empty()) return;
+    std::lock_guard instances(g_instanceLock);
+    HostContextPtr context;
+    auto host = ConnectHost(context);
+    UINT32 count = 0;
+    IWidgetABI** list = nullptr;
+    bool complete = host && SUCCEEDED(host->GetWidgets(&count, &list)) && (!count || list);
+    std::set<std::wstring> failed;
+    if (complete) {
+        for (UINT32 i = 0; i < count; ++i) {
+            auto widget = list[i];
+            if (!widget) { complete = false; continue; }
+            HSTRING id = nullptr;
+            if (FAILED(widget->get_DefinitionId(&id)) || !id) {
+                complete = false;
+            } else {
+                auto key = LowerW(HStr(id));
+                if (removed.contains(key) && !SavedNative(key)) {
+                    void* op = nullptr;
+                    HRESULT hr = widget->DeleteAsync(&op);
+                    if (SUCCEEDED(hr)) hr = op ? AwaitAsync(static_cast<ComUnknown*>(op), 5000) : E_FAIL;
+                    if (op) static_cast<ComUnknown*>(op)->Release();
+                    if (FAILED(hr)) {
+                        failed.insert(key);
+                        Wh_Log(L"CardHost: DeleteAsync failed (0x%08X)", unsigned(hr));
+                    }
+                }
+            }
+            if (id) WindowsDeleteString(id);
+            widget->Release();
+        }
+        CoTaskMemFree(list);
+    }
+    context.reset();
+    if (host) host->Release();
+    std::lock_guard guard(g_layoutLock);
+    for (const auto& key : removed) {
+        auto it = g_pendingDeletes.find(key);
+        if (it == g_pendingDeletes.end()) continue;
+        if (complete && !failed.contains(key)) g_pendingDeletes.erase(it);
+        else if (++it->second >= 3) {
+            Wh_Log(L"CardHost: could not remove widget %s", key.c_str());
+            g_pendingDeletes.erase(it);
+        }
+    }
+}
+
 static DWORD WINAPI CatalogWorker(LPVOID) {
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
     } catch (...) {
+        Wh_Log(L"CardHost: catalog COM initialization failed (0x%08X)", unsigned(winrt::to_hresult()));
+        return 0;
     }
     ULONGLONG next = 0;
     size_t lastCount = (size_t)-1;
-    while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
+    for (;;) {
+        DeleteRemovedWidgets();
+        if (WaitForSingleObject(g_stopEvent, 0) == WAIT_OBJECT_0) break;
         ULONGLONG now = GetTickCount64();
         if (now >= next) {
             std::vector<WidgetInfo> list = ReadCatalog();
@@ -6820,8 +6992,8 @@ struct IWidgetUpdatedHandler : ComUnknown {
 } // namespace cardhost
 __CRT_UUID_DECL(cardhost::IWidgetUpdatedHandler, 0x363ffa1c, 0x6a4b, 0x501d, 0xb7, 0x53, 0x56, 0xda, 0x19, 0x91, 0xf5, 0xff)
 namespace cardhost {
-struct WidgetUpdateWake final : winrt::implements<WidgetUpdateWake, IWidgetUpdatedHandler> {
-    explicit WidgetUpdateWake(HANDLE event) : wake(event) {}
+struct WidgetUpdateWake : winrt::implements<WidgetUpdateWake, IWidgetUpdatedHandler> {
+    explicit WidgetUpdateWake(winrt::handle event) : wake(std::move(event)) {}
     HRESULT STDMETHODCALLTYPE Invoke(ComInspectable*, ComInspectable*) noexcept override {
         SetEvent(wake.get());
         return S_OK;
@@ -6839,8 +7011,11 @@ static DWORD WINAPI TileWorker(LPVOID param) {
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
     } catch (...) {
+        Wh_Log(L"CardHost: tile worker COM initialization failed (0x%08X)", unsigned(winrt::to_hresult()));
+        return 0;
     }
     {
+        HostContextPtr context;
         IWidgetHostABI* host = nullptr;
         IWidgetABI* widget = nullptr;
         std::wstring defId, title, lastTemplate, lastData, lastStatus;
@@ -6852,10 +7027,19 @@ static DWORD WINAPI TileWorker(LPVOID param) {
         std::wstring status = L"Looking for the widget...";
         int version = 0;
         INT64 updateToken = 0;
-        bool subscribed = false;
+        std::unique_ptr<IWidgetUpdatedHandler, DisconnectAndRelease> handler;
         auto unsubscribe = [&] {
-            if (subscribed) widget->remove_WidgetUpdated(updateToken);
-            subscribed = false;
+            if (!handler) return;
+            widget->remove_WidgetUpdated(updateToken);
+            handler.reset();
+        };
+        auto disconnect = [&] {
+            unsubscribe();
+            if (widget) widget->Release();
+            widget = nullptr;
+            context.reset();
+            if (host) host->Release();
+            host = nullptr;
         };
         ULONGLONG nextConnect = 0;
         bool needFrame = true;
@@ -6910,8 +7094,12 @@ static DWORD WINAPI TileWorker(LPVOID param) {
             }
 
             if (!defId.empty() && !widget && now >= nextConnect) {
-                host = ConnectHost();
-                if (host) widget = EnsureWidget(host, defId, PickSize(tile->sizeWanted.load(), sizeMask));
+                host = ConnectHost(context);
+                if (host) {
+                    std::lock_guard instances(g_instanceLock);
+                    if (!tile->retired && SavedNative(tile->key))
+                        widget = EnsureWidget(host, defId, PickSize(tile->sizeWanted.load(), sizeMask));
+                }
                 if (widget) {
                     sizeMask = 0;
                     appliedSize = -1;
@@ -6921,22 +7109,21 @@ static DWORD WINAPI TileWorker(LPVOID param) {
                     lastData.clear();
                     loggedData = false;
                 } else {
-                    if (host) {
-                        host->Release();
-                        host = nullptr;
-                    }
+                    disconnect();
                     nextConnect = now + 15000;
                     status = L"Widget service unavailable";
                 }
             }
 
             if (widget) {
-                if (!subscribed) {
+                if (!handler) {
                     HANDLE wake = nullptr;
                     if (DuplicateHandle(GetCurrentProcess(), tile->actionEvent, GetCurrentProcess(),
                                         &wake, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
-                        auto handler = winrt::make_self<WidgetUpdateWake>(wake);
-                        subscribed = SUCCEEDED(widget->add_WidgetUpdated(static_cast<IWidgetUpdatedHandler*>(handler.get()), &updateToken));
+                        auto sink = winrt::make_self<WidgetUpdateWake>(winrt::handle{wake});
+                        handler.reset(static_cast<IWidgetUpdatedHandler*>(sink.detach()));
+                        if (FAILED(widget->add_WidgetUpdated(handler.get(), &updateToken)))
+                            handler.reset();
                     }
                 }
                 std::vector<PendingAction> acts;
@@ -6963,13 +7150,7 @@ static DWORD WINAPI TileWorker(LPVOID param) {
                 bool ok = FetchString(widget, true, t) && FetchString(widget, false, d);
                 if (!ok) {
                     Wh_Log(L"CardHost: lost the widget service for \"%s\", reconnecting", tile->key.c_str());
-                    unsubscribe();
-                    widget->Release();
-                    widget = nullptr;
-                    if (host) {
-                        host->Release();
-                        host = nullptr;
-                    }
+                    disconnect();
                     nextConnect = now + 5000;
                     status = L"Lost the widget service";
                 } else if (t != lastTemplate || d != lastData) {
@@ -6998,9 +7179,7 @@ static DWORD WINAPI TileWorker(LPVOID param) {
             HANDLE waits[2] = {g_stopEvent, tile->actionEvent};
             WaitForMultipleObjects(2, waits, FALSE, 1500);   // a click or a resize wakes this up immediately
         }
-        unsubscribe();
-        if (widget) widget->Release();
-        if (host) host->Release();
+        disconnect();
     }
     try {
         winrt::uninit_apartment();
@@ -7024,6 +7203,16 @@ static void Wire(FrameworkElement const& r) {
 
     if (!g_stopEvent) {
         status.Text(L"Widget service unavailable");
+        return;
+    }
+    // Draft tiles never create a Windows service instance. Rebuild them on Done.
+    if (!SavedNative(key)) {
+        r.Name(L"WH_NativePreview");
+        status.Text(L"Select Done to add this widget.");
+        return;
+    }
+    if (!InitializeRenderer()) {
+        status.Text(g_rendererError);
         return;
     }
     std::shared_ptr<Tile> tile;
@@ -7185,9 +7374,6 @@ static std::wstring TileXaml(const wchar_t* key) {
            LR"X(" CornerRadius="8" Background="#20888888" BorderBrush="#10000000" BorderThickness="1"><Grid><Border Name="CardHost" /><TextBlock Name="CardStatus" Text="Loading..." FontSize="12" Opacity="0.6" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12" /><Grid VerticalAlignment="Top" Margin="12,12,12,0" MinHeight="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Image Name="CardIcon" Width="16" Height="16" Visibility="Collapsed" VerticalAlignment="Center" /><TextBlock Name="CardTitle" Text="" FontSize="13" VerticalAlignment="Center" /></StackPanel><Button Name="CardEdit" Grid.Column="1" Visibility="Collapsed" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="4" BorderThickness="0" Background="Transparent" FontFamily="Segoe Fluent Icons" FontSize="12" Content="&#xE70F;" /></Grid></Grid></Border>)X";
 }
 
-static constexpr wchar_t kPhoneLinkId[] =
-    L"Microsoft.YourPhone_8wekyb3d8bbwe!App!!PhoneLinkApp!!PhoneLinkWidget";
-
 // ---- settings (everything machine specific is a setting, with working defaults) ----
 
 static std::wstring ReadSetting(const wchar_t* name, const wchar_t* def) {
@@ -7201,11 +7387,12 @@ static void LoadSettings() {
     std::wstring mode = LowerW(ReadSetting(L"cardSizeMode", L"auto"));   // auto = follow each tile's size
     g_sizeOverride = mode == L"large" ? 2 : mode == L"medium" ? 1 : mode == L"small" ? 0 : -1;
     g_debugLog = LowerW(ReadSetting(L"cardDebugLog", L"off")) == L"on";
-    std::wstring folder = ReadSetting(L"cardLibraryFolder", L"%ProgramData%\\AdaptiveCards");
-    wchar_t buf[MAX_PATH * 2] = {};
-    DWORD n = ExpandEnvironmentStringsW(folder.c_str(), buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
-    g_libFolder = (n > 0 && n < sizeof(buf) / sizeof(buf[0])) ? std::wstring(buf) : folder;
-    while (!g_libFolder.empty() && (g_libFolder.back() == L'\\' || g_libFolder.back() == L'/')) g_libFolder.pop_back();
+    PWSTR programFiles = nullptr;
+    g_libFolder.clear();
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DONT_VERIFY,
+                                       nullptr, &programFiles)) && programFiles)
+        g_libFolder = std::wstring(programFiles) + L"\\StartMenuWidgets.AdaptiveCards";
+    CoTaskMemFree(programFiles);
 }
 
 static bool Start() {
@@ -7355,7 +7542,8 @@ static double position, correction;
 static ULONGLONG anchor;
 static bool playing;
 static std::atomic<bool> stopping{}, listening{};
-static std::thread receiver, forwarder;
+[[clang::no_destroy]] static std::optional<std::thread> receiver;
+[[clang::no_destroy]] static std::optional<std::thread> forwarder;
 static std::condition_variable pending;
 static std::shared_ptr<const std::string> latestLyrics, latestProgress;
 static std::wstring lyricsUri;
@@ -7505,8 +7693,8 @@ static void Listen();
 static void EnsureTransport() {
     std::lock_guard guard(lifecycle);
     if (stopping) return;
-    if (!forwarder.joinable()) forwarder = std::thread(RelayLoop);
-    if (!receiver.joinable()) receiver = std::thread(Listen);
+    if (!forwarder) forwarder.emplace(RelayLoop);
+    if (!receiver) receiver.emplace(Listen);
     listenerWake.notify_one();
 }
 
@@ -7768,8 +7956,8 @@ static void Stop() {
     { std::lock_guard guard(lock); stopping = true; }
     listenerWake.notify_all();
     pending.notify_all();
-    if (receiver.joinable()) receiver.join();
-    if (forwarder.joinable()) forwarder.join();
+    JoinWorker(receiver);
+    JoinWorker(forwarder);
 }
 
 static std::wstring Build() {
@@ -8117,7 +8305,7 @@ static void OpenPlayer(std::wstring source) {
     };
     EnumWindows(findPlayer,reinterpret_cast<LPARAM>(&player));
     if (player.window) {
-        ForceForeground(player.window);
+        RequestForeground(player.window);
     } else {
         std::wstring target=L"shell:AppsFolder\\"+source;
         if (!IsUwpAumid(source)) {
@@ -8145,7 +8333,7 @@ static void OpenPlayer(std::wstring source) {
                 if (g_stop || !startStillActive()) break;
                 EnumWindows(findPlayer,reinterpret_cast<LPARAM>(&player));
                 if (player.window && !g_stop && startStillActive()) {
-                    ForceForeground(player.window);
+                    RequestForeground(player.window);
                     break;
                 }
             }
@@ -9702,7 +9890,7 @@ static Item AppliedItem() {
     return lock.owns_lock() ? applied : Item{};
 }
 
-static std::thread pickerThread;
+[[clang::no_destroy]] static std::optional<std::thread> pickerThread;
 static std::atomic<bool> stopPicker{false};
 static std::atomic<DWORD> pickerThreadId{0};
 
@@ -9776,7 +9964,7 @@ static void StopPicker() {
         }, 0);
         Sleep(50);
     }
-    if (pickerThread.joinable()) pickerThread.join();
+    JoinWorker(pickerThread);
 }
 
 static void OpenFolderPicker(bool photos=false) {
@@ -10975,7 +11163,6 @@ static Layout DefaultLayout() {
     Layout layout;
     for (auto& w : kWidgets) if (w.row >= 0)
         layout.tiles.push_back(NewCustomTile(w,w.row,w.col));
-    layout.tiles.push_back({cardhost::kPhoneLinkId,L"Phone Link",3,0,1,2});
     return layout;
 }
 static constexpr int kMaxCells = 16;
@@ -11011,6 +11198,14 @@ static Layout LoadLayout() {
     if (input >> labels) layout.showLabels=labels!=0;
     return layout;
 }
+static void PublishNativeLayout(const Layout& layout) {
+    std::set<std::wstring> ids;
+    for (const auto& tile : layout.tiles)
+        if (!tile.id.starts_with(L"custom/"))
+            ids.insert(cardhost::LowerW(WidgetTypeId(tile.id)));
+    cardhost::CommitNativeLayout(std::move(ids));
+}
+
 static bool SaveLayout(const Layout& layout) {
     std::wostringstream out;
     out << layout.rows << L' ' << layout.cols << L' ' << layout.tiles.size() << L'\n';
@@ -11019,7 +11214,9 @@ static bool SaveLayout(const Layout& layout) {
             << L' ' << p.height << L' ' << p.width << L'\n';
     out << (layout.showLabels ? 1 : 0);
     auto data = out.str();
-    return data.size() < kLayoutCapacity && Wh_SetStringValue(L"widgetLayoutV1",data.c_str());
+    if (data.size() >= kLayoutCapacity || !Wh_SetStringValue(L"widgetLayoutV1",data.c_str())) return false;
+    PublishNativeLayout(layout);
+    return true;
 }
 
 static void SetCells(Grid const& g, const Layout& layout, double size) {
@@ -11079,7 +11276,8 @@ static void RenderLayout(Grid const& grid, const Layout& layout) {
         auto el=children.GetAt(i-1).as<FrameworkElement>();
         if(el.Name()==L"WH_WidgetCaption"){ children.RemoveAt(i-1); continue; }
         std::wstring id(unbox_value_or<hstring>(el.Tag(),L""));
-        if (layout.Contains(id)) {
+        if (layout.Contains(id) &&
+            !(el.Name() == L"WH_NativePreview" && cardhost::SavedNative(id))) {
             retained.insert_or_assign(id,el);
             continue;
         }
@@ -12326,7 +12524,7 @@ static void Apply(UIElement root) {
 
 // ---------- Mod plumbing ----------
 
-static std::thread g_thread;
+[[clang::no_destroy]] static std::optional<std::thread> g_thread;
 
 static void CheckWidgetsOnOpen() {
     if (g_stop) return;
@@ -12441,8 +12639,11 @@ static void RemoveWidgets() {
     g_expectedChildren=0;
     sysstats::statsTiles.clear();
     {
+        // Release XAML references on their owning thread after unlocking.
+        mediaw::Ui retired;
         std::lock_guard guard(mediaw::g_widgetLock);
-        if (mediaw::g_w.ownerThread==GetCurrentThreadId()) mediaw::g_w={};
+        if (mediaw::g_w.ownerThread == GetCurrentThreadId())
+            retired = std::exchange(mediaw::g_w, mediaw::Ui{});
     }
     {
         std::lock_guard guard(weatherw::g_widgetLock);
@@ -12481,7 +12682,6 @@ static bool IsStartHostProcess() {
 BOOL Wh_ModInit() {
     g_stop=false;
     g_qlStop=false;
-    g_qlStarted=false;
     wallpaper::stopPicker=false;
     lyrics::stopping=false;
     g_isStartHost = IsStartHostProcess();
@@ -12491,7 +12691,7 @@ BOOL Wh_ModInit() {
         // Explorer hosts the stats collector and the wallpaper folder dialog.
         Wh_Log(L"Init in explorer.exe (stats collector)");
         if (!sysstats::Start(false)) return FALSE;
-        wallpaper::pickerThread = std::thread(wallpaper::PickerWorker);
+        wallpaper::pickerThread.emplace(wallpaper::PickerWorker);
         return TRUE;
     }
 
@@ -12502,8 +12702,9 @@ BOOL Wh_ModInit() {
     lyrics::LoadSettings();
     mediaw::Start();
     weatherw::Start();
+    PublishNativeLayout(LoadLayout());
     cardhost::Start();
-    g_thread = std::thread(Worker);
+    g_thread.emplace(Worker);
     return TRUE;
 }
 
@@ -12526,7 +12727,7 @@ void Wh_ModUninit() {
     { std::lock_guard lock(g_qlWaitMu); g_qlStop = true; }
     g_qlWake.notify_one();
     g_stop = true;
-    if (g_thread.joinable()) g_thread.join();
+    JoinWorker(g_thread);
     bool initialized=false;
     try { init_apartment(apartment_type::multi_threaded); initialized=true; }
     catch (...) { /* Windhawk may already have initialized a different apartment. */ }
@@ -12541,7 +12742,7 @@ void Wh_ModUninit() {
     mediaw::Stop();
     sysstats::Stop();
     cardhost::Stop();
-    if (g_qlThread.joinable()) g_qlThread.join();
+    JoinWorker(g_qlThread);
     while (lifetime::pending.load()) Sleep(10);
     DrainViews();
     startui::Reset(startui::Current());

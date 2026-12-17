@@ -18,7 +18,7 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 1. Open Start and select **Edit widgets** next to the **Widgets** heading.
 2. Choose a grid size, add widgets, and arrange the tiles.
-3. Select **Save** to keep your layout.
+3. Select **Done** to keep your layout.
 
 ## Custom widgets
 
@@ -63,36 +63,42 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 ## Native Windows widgets (optional)
 
-Custom widgets work without this setup. To add Windows widgets such as **Phone Link**, disable the mod in Windhawk and choose one installation method below.
+Custom widgets need no extra setup. For native widgets such as **Phone Link**, disable the mod and install the two x64 libraries below. If you used the older installer, reinstall once. The mod no longer loads libraries from ProgramData or a custom folder.
 
 ### Install with PowerShell
 
-[Review the setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1), then run this command in PowerShell. Approve the administrator prompt if it appears.
+[Review the installer](https://github.com/mayanksh3khar/start-menu-windhawk-mod/blob/c4e942741ac5aec09893545b745fdd4c961e2338/scripts/install-adaptive-cards.ps1), then run this command in 64-bit PowerShell and approve the administrator prompt.
 
 ```powershell
-iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1')
+iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/start-menu-windhawk-mod/c4e942741ac5aec09893545b745fdd4c961e2338/scripts/install-adaptive-cards.ps1')
 ```
 
-The script downloads the latest stable versions of both Adaptive Cards packages from NuGet. Wait for **Adaptive Cards installed** before re-enabling the mod.
+The installer checks each DLL's SHA-256 hash and Microsoft signature. Wait for **Adaptive Cards installed**. If the destination already exists, follow the removal steps before reinstalling.
 
 ### Install manually
 
-1. Download the latest stable package from each NuGet page using **Download package** — [AdaptiveCards.ObjectModel.Uwp](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/) and [AdaptiveCards.Rendering.Uwp](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/).
-2. Change each file extension from `.nupkg` to `.zip`. In File Explorer, open `%ProgramData%` and create the `AdaptiveCards` folder if needed.
-3. Extract each archive into its own folder inside `AdaptiveCards`, using the package names below without version numbers. Keep the folder structure intact.
+1. Download [AdaptiveCards.ObjectModel.Uwp 1.2.3](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/1.2.3) and [AdaptiveCards.Rendering.Uwp 3.2.9](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/3.2.9) from NuGet. Rename each `.nupkg` to `.zip` and extract it.
+2. From each package's `runtimes\win10-x64\native` folder, copy just the matching DLL to a new folder named `StartMenuWidgets.AdaptiveCards` under `%ProgramFiles%`. Use a copy, not a move, so the files inherit the protected folder permissions.
+3. In an administrator PowerShell window, set the owner of the new folder and both files to Administrators.
 
-Check that these files exist under `%ProgramData%\AdaptiveCards` (paths shown relative to that folder).
+```powershell
+$dir = Join-Path $env:ProgramFiles 'StartMenuWidgets.AdaptiveCards'
+icacls $dir /setowner '*S-1-5-32-544'
+icacls "$dir\AdaptiveCards.ObjectModel.Uwp.dll" /setowner '*S-1-5-32-544'
+icacls "$dir\AdaptiveCards.Rendering.Uwp.dll" /setowner '*S-1-5-32-544'
+```
 
-- `AdaptiveCards.ObjectModel.Uwp\runtimes\win10-x64\native\AdaptiveCards.ObjectModel.Uwp.dll`
-- `AdaptiveCards.Rendering.Uwp\runtimes\win10-x64\native\AdaptiveCards.Rendering.Uwp.dll`
+The mod checks ownership, permissions and exact file hashes before loading. If these checks fail, use the installer above.
 
-### Add a Windows widget
+### Add and remove widgets
 
-After either installation method, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**. Available widgets depend on your installed apps.
+Re-enable the mod and choose **Edit widgets** > **Native Widgets**. Choose a widget and select **Done** to register it with Windows. **Discard** cancels the edit.
+
+Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Disabling the mod keeps saved widgets. Before uninstalling, remove native widgets and save while the Widgets service is available. Windows may retain instances from earlier versions or failed deletion requests.
 
 ### Remove or reinstall the libraries
 
-Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the mod first. If no other apps or mods use these libraries, delete the two package folders listed above from `%ProgramData%\AdaptiveCards`. Remove the parent folder only if it is empty. For a clean reinstall, repeat either installation method.
+Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` and `AdaptiveCards.Rendering.Uwp.dll` from `%ProgramFiles%\StartMenuWidgets.AdaptiveCards`, then remove the folder if empty. The older `%ProgramData%\AdaptiveCards` installation is left untouched. Remove its package folders only if no other software uses them. To reinstall, repeat either installation method.
 
 ## Privacy and network usage
 
