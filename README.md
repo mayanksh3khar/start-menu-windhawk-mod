@@ -25,7 +25,7 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 ### Everyday essentials
 
 - **Profile** shows your Windows account picture and name. Select it to open account settings.
-- **Weather** shows the temperature, current conditions, and sunrise and sunset times.
+- **Weather** shows the temperature, conditions, sunrise and sunset. Enable online weather in the mod settings to get started.
 - **Clock** shows the current time.
 - **Quick launch** opens apps you've used recently.
 - **Quick Toggle** gives you controls for Wi-Fi, Bluetooth, dark mode, and more.
@@ -102,8 +102,16 @@ Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` an
 
 ## Privacy and network usage
 
-- **Weather** uses Open-Meteo for forecasts and air quality. If you leave **Weather city** blank, the mod uses ipwho.is to estimate your location from your IP address. Enter a city to skip that lookup. Weather images come from Unsplash and jsDelivr.
-- **Wallpaper** downloads online images from Wallhaven. You can also choose a local folder.
-- **Music and lyrics** can load artwork from Spotify. The ivLyrics connection and optional overlay forwarding use local ports on your PC.
-- **CPU temperature** uses the LibreHardwareMonitor URL you configure. Leave it blank to disable this feature.
-- **Native widgets** use libraries downloaded from NuGet. The PowerShell method also downloads the setup script from GitHub.
+- **Weather is off by default.** Turn on **Enable online weather** and enter a city, or allow IP location. If you enter a city, only Open-Meteo receives the city name for lookup. With an empty city and IP location enabled, ipwho.is estimates your location from your IP address. Open-Meteo receives the resulting coordinates for forecasts and air quality. Icons and backgrounds come from jsDelivr and Unsplash.
+- **Weather refreshes** when its tile is visible and cached data is stale. The default interval is 15 minutes. Location is reused for up to six hours. Failed requests can retry after a minute. Requests already in progress may finish after Start closes.
+- **Wallpaper** starts in local mode. Use the source button to opt into Wallhaven. Online mode requests image lists and previews while browsing, advances about once a minute while visible, and downloads a full image when you select **Apply**. Your source choice is saved.
+- **Music and Lyrics** can display Spotify artwork. The ivLyrics listener receives lyrics and playback updates on this PC while a lyrics view is visible. If you set a forwarding port, the listener and local desktop relay also run when Start is closed. The default listener is 127.0.0.1 on port 15000. Set the forwarding port to 0 to stop background forwarding.
+- **CPU temperature** requests sensor data from your configured LibreHardwareMonitor URL at most once every two seconds while the CPU tile is visible. Leave the URL blank to disable it.
+- **Native widgets** use the Windows Widgets service. Providers can supply remote images and links. The installer downloads libraries from NuGet. The PowerShell command and the previews above use GitHub. Online services can see your IP address when you connect.
+- **Quick launch** tracks newly opened app windows while the widget is in your saved layout, even when Start is closed. It keeps up to 16 recent apps locally. Remove the widget and select **Done** to stop tracking. Your existing history is kept.
+
+## Changes to Windows settings
+
+Quick Toggle can change Wi-Fi, Bluetooth, airplane mode, dark mode, the power plan, mute and audio output. **Night light** opens Windows Settings. Audio Mixer can change app volumes and default audio devices. **Apply** changes your desktop wallpaper. These choices remain in effect after you disable or uninstall the mod.
+
+**Recycle Bin** requires a second click within four seconds to empty it. This permanently removes the items in the bin.
