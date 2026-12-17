@@ -63,7 +63,7 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 ## Native Windows widgets (optional)
 
-Custom widgets need no extra setup. For native widgets such as **Phone Link**, disable the mod and install the two x64 libraries below. If you used the older installer, reinstall once. The mod no longer loads libraries from ProgramData or a custom folder.
+Custom widgets need no extra setup. For native widgets such as **Phone Link**, disable the mod and install the two x64 libraries below.
 
 ### Install with PowerShell
 
@@ -94,11 +94,11 @@ The mod checks ownership, permissions and exact file hashes before loading. If t
 
 Re-enable the mod and choose **Edit widgets** > **Native Widgets**. Choose a widget and select **Done** to register it with Windows. **Discard** cancels the edit.
 
-Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Disabling the mod keeps saved widgets. Before uninstalling, remove native widgets and save while the Widgets service is available. Windows may retain instances from earlier versions or failed deletion requests.
+Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Disabling the mod keeps saved widgets. Before uninstalling, remove native widgets and save while the Widgets service is available. Windows may retain instances after failed deletion requests.
 
 ### Remove or reinstall the libraries
 
-Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` and `AdaptiveCards.Rendering.Uwp.dll` from `%ProgramFiles%\StartMenuWidgets.AdaptiveCards`, then remove the folder if empty. The older `%ProgramData%\AdaptiveCards` installation is left untouched. Remove its package folders only if no other software uses them. To reinstall, repeat either installation method.
+Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` and `AdaptiveCards.Rendering.Uwp.dll` from `%ProgramFiles%\StartMenuWidgets.AdaptiveCards`, then remove the folder if empty. To reinstall, repeat either installation method.
 
 ## Privacy and network usage
 
@@ -109,6 +109,12 @@ Disable or uninstall the mod. Delete only `AdaptiveCards.ObjectModel.Uwp.dll` an
 - **CPU temperature** requests sensor data from your configured LibreHardwareMonitor URL at most once every two seconds while the CPU tile is visible. Leave the URL blank to disable it.
 - **Native widgets** use the Windows Widgets service. Providers can supply remote images and links. The installer downloads libraries from NuGet. The PowerShell command and the previews above use GitHub. Online services can see your IP address when you connect.
 - **Quick launch** tracks newly opened app windows while the widget is in your saved layout, even when Start is closed. It keeps up to 16 recent apps locally. Remove the widget and select **Done** to stop tracking. Your existing history is kept.
+
+## Local storage
+
+Windhawk stores your layout and Quick launch history locally. Notes and To-Do use plain UTF-8 files named **notes.json** and **tasks.json** in the mod's storage folder.
+
+Downloaded desktop backgrounds go in the **Wallpaper** subfolder. Before uninstalling, save any notes, tasks or backgrounds you want to keep and switch Windows to a background outside the mod folder.
 
 ## Changes to Windows settings
 
