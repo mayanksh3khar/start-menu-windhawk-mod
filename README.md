@@ -2,6 +2,8 @@
 
 Build your own Start menu layout with **20 custom widgets** and **native Windows widgets**. Keep your tasks, music controls, and PC stats together.
 
+**Compatibility** — Successfully tested only on Windows 11 26H2 (x64).
+
 ## Previews
 
 **Dark mode**
@@ -59,23 +61,43 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 - **RAM** shows how much memory your PC is using.
 - **Network** shows current download and upload speeds.
 
-## Native Windows widgets
+## Native Windows widgets (optional)
 
-To add widgets from installed apps, such as **Phone Link**, install the Microsoft Adaptive Cards libraries once. You can skip this step if you only use custom widgets.
+Custom widgets work without this setup. To add Windows widgets such as **Phone Link**, disable the mod in Windhawk and choose one installation method below.
 
-1. Disable **Start Menu Widgets** in Windhawk.
-2. Open **PowerShell** and run the command below. Approve the administrator prompt if it appears.
+### Install with PowerShell
+
+[Review the setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1), then run this command in PowerShell. Approve the administrator prompt if it appears.
 
 ```powershell
-iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/scripts/install-adaptive-cards.ps1')
+iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1')
 ```
 
-The [setup script](scripts/install-adaptive-cards.ps1) downloads both libraries from NuGet into `%ProgramData%\AdaptiveCards`.
+The script downloads the latest stable versions of both Adaptive Cards packages from NuGet. Wait for **Adaptive Cards installed** before re-enabling the mod.
 
-When you see **Adaptive Cards installed**, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**.
+### Install manually
 
-## Reinstall or remove the libraries
+1. Download the latest stable package from each NuGet page using **Download package** — [AdaptiveCards.ObjectModel.Uwp](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/) and [AdaptiveCards.Rendering.Uwp](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/).
+2. Change each file extension from `.nupkg` to `.zip`. In File Explorer, open `%ProgramData%` and create the `AdaptiveCards` folder if needed.
+3. Extract each archive into its own folder inside `AdaptiveCards`, using the package names below without version numbers. Keep the folder structure intact.
 
-Running the setup command again overwrites matching package files. For a clean reinstall, disable the mod, remove `%ProgramData%\AdaptiveCards`, and repeat the setup steps above.
+Check that these files exist under `%ProgramData%\AdaptiveCards` (paths shown relative to that folder).
 
-Uninstalling the mod leaves the libraries in place. Only remove the folder if no other apps or mods use it.
+- `AdaptiveCards.ObjectModel.Uwp\runtimes\win10-x64\native\AdaptiveCards.ObjectModel.Uwp.dll`
+- `AdaptiveCards.Rendering.Uwp\runtimes\win10-x64\native\AdaptiveCards.Rendering.Uwp.dll`
+
+### Add a Windows widget
+
+After either installation method, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**. Available widgets depend on your installed apps.
+
+### Remove or reinstall the libraries
+
+Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the mod first. If no other apps or mods use these libraries, delete the two package folders listed above from `%ProgramData%\AdaptiveCards`. Remove the parent folder only if it is empty. For a clean reinstall, repeat either installation method.
+
+## Privacy and network usage
+
+- **Weather** uses Open-Meteo for forecasts and air quality. If you leave **Weather city** blank, the mod uses ipwho.is to estimate your location from your IP address. Enter a city to skip that lookup. Weather images come from Unsplash and jsDelivr.
+- **Wallpaper** downloads online images from Wallhaven. You can also choose a local folder.
+- **Music and lyrics** can load artwork from Spotify. The ivLyrics connection and optional overlay forwarding use local ports on your PC.
+- **CPU temperature** uses the LibreHardwareMonitor URL you configure. Leave it blank to disable this feature.
+- **Native widgets** use libraries downloaded from NuGet. The PowerShell method also downloads the setup script from GitHub.

@@ -1,13 +1,15 @@
 // ==WindhawkMod==
 // @id              start-menu-widgets
 // @name            Start Menu Widgets
-// @description     Start menu widgets including custom widgets for music, weather, system stats, timers, quick launch, To-Do, pomodoro, photo mixer and audio mixer and wallpaper. Windows widgets also available with some setup.
+// @description     Add custom and native Windows widgets to the Start menu, including music controls, weather, system stats, photos, and timers.
 // @version         1.0.0
 // @author          mayanksh3khar
+// @github          https://github.com/mayanksh3khar
 // @include         StartMenuExperienceHost.exe
 // @include         explorer.exe
 // @architecture    x86-64
 // @compilerOptions -DWINRT_NO_MAKE_DETECTION -DWINRT_NO_MODULE_LOCK -lole32 -loleaut32 -lruntimeobject -lcomctl32 -lwinmm -lshell32 -lgdi32 -ldwmapi -lwinhttp -lpdh -ldxgi -ladvapi32 -lws2_32 -lusp10 -ldwrite -lpowrprof -luuid -DWIN32_LEAN_AND_MEAN
+// @license         GPL-v3
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -15,6 +17,8 @@
 # Start Menu Widgets
 
 Build your own Start menu layout with **20 custom widgets** and **native Windows widgets**. Keep your tasks, music controls, and PC stats together.
+
+**Compatibility** — Successfully tested only on Windows 11 26H2 (x64).
 
 ## Previews
 
@@ -73,20 +77,46 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 - **RAM** shows how much memory your PC is using.
 - **Network** shows current download and upload speeds.
 
-## Native Windows widgets
+## Native Windows widgets (optional)
 
-To add widgets from installed apps, such as **Phone Link**, install the Microsoft Adaptive Cards libraries once. You can skip this step if you only use custom widgets.
+Custom widgets work without this setup. To add Windows widgets such as **Phone Link**, disable the mod in Windhawk and choose one installation method below.
 
-1. Disable **Start Menu Widgets** in Windhawk.
-2. Open **PowerShell** and run the command below. Approve the administrator prompt if it appears.
+### Install with PowerShell
+
+[Review the setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1), then run this command in PowerShell. Approve the administrator prompt if it appears.
 
 ```powershell
-iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/main/scripts/install-adaptive-cards.ps1')
+iex (irm 'https://raw.githubusercontent.com/mayanksh3khar/windhawk-mods/a89e100ce5abcc146801d55ad800f498393cc0ae/scripts/install-adaptive-cards.ps1')
 ```
 
-The [setup script](https://github.com/mayanksh3khar/windhawk-mods/blob/main/scripts/install-adaptive-cards.ps1) downloads both libraries from NuGet into `%ProgramData%\AdaptiveCards`.
+The script downloads the latest stable versions of both Adaptive Cards packages from NuGet. Wait for **Adaptive Cards installed** before re-enabling the mod.
 
-When you see **Adaptive Cards installed**, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**.
+### Install manually
+
+1. Download the latest stable package from each NuGet page using **Download package** — [AdaptiveCards.ObjectModel.Uwp](https://www.nuget.org/packages/AdaptiveCards.ObjectModel.Uwp/) and [AdaptiveCards.Rendering.Uwp](https://www.nuget.org/packages/AdaptiveCards.Rendering.Uwp/).
+2. Change each file extension from `.nupkg` to `.zip`. In File Explorer, open `%ProgramData%` and create the `AdaptiveCards` folder if needed.
+3. Extract each archive into its own folder inside `AdaptiveCards`, using the package names below without version numbers. Keep the folder structure intact.
+
+Check that these files exist under `%ProgramData%\AdaptiveCards` (paths shown relative to that folder).
+
+- `AdaptiveCards.ObjectModel.Uwp\runtimes\win10-x64\native\AdaptiveCards.ObjectModel.Uwp.dll`
+- `AdaptiveCards.Rendering.Uwp\runtimes\win10-x64\native\AdaptiveCards.Rendering.Uwp.dll`
+
+### Add a Windows widget
+
+After either installation method, re-enable the mod. Open Start, select **Edit widgets** > **Native Widgets**, choose a widget, and select **Save**. Available widgets depend on your installed apps.
+
+### Remove or reinstall the libraries
+
+Uninstalling the mod leaves the libraries on your PC. Disable or uninstall the mod first. If no other apps or mods use these libraries, delete the two package folders listed above from `%ProgramData%\AdaptiveCards`. Remove the parent folder only if it is empty. For a clean reinstall, repeat either installation method.
+
+## Privacy and network usage
+
+- **Weather** uses Open-Meteo for forecasts and air quality. If you leave **Weather city** blank, the mod uses ipwho.is to estimate your location from your IP address. Enter a city to skip that lookup. Weather images come from Unsplash and jsDelivr.
+- **Wallpaper** downloads online images from Wallhaven. You can also choose a local folder.
+- **Music and lyrics** can load artwork from Spotify. The ivLyrics connection and optional overlay forwarding use local ports on your PC.
+- **CPU temperature** uses the LibreHardwareMonitor URL you configure. Leave it blank to disable this feature.
+- **Native widgets** use libraries downloaded from NuGet. The PowerShell method also downloads the setup script from GitHub.
 */
 // ==/WindhawkModReadme==
 
@@ -94,7 +124,7 @@ When you see **Adaptive Cards installed**, re-enable the mod. Open Start, select
 /*
 - smoothAnimation: true
   $name: Smooth animation
-  $description: May cause high GPU usage while the Start menu is open. 
+  $description: May cause high GPU usage while the Start menu is open.
 - lyrics:
   - port: 15000
     $name: Widget listening port
@@ -102,36 +132,36 @@ When you see **Adaptive Cards installed**, re-enable the mod. Open Start, select
   - forwardPort: 0
     $name: Forward to desktop overlay port
     $description: Forward even when Music and Lyrics are unloaded. Enter the standalone overlay's local port (1024-65535, for example 15001). Use a different port from the widget. Set to 0 to disable forwarding.
-    $min: 0
-    $max: 65535
+    #! $min: 0
+    #! $max: 65535
   - previous: 1
     $name: Previous lines
   - next: 1
     $name: Next lines
   - musicPrevious: 1
     $name: Previous lines in Music widget (2×2)
-    $min: 0
-    $max: 10
+    #! $min: 0
+    #! $max: 10
   - musicNext: 1
     $name: Next lines in Music widget (2×2)
-    $min: 0
-    $max: 10
+    #! $min: 0
+    #! $max: 10
   - karaoke: true
     $name: Animate timed words
   - size: 14
     $name: Font size
   - family: Segoe UI
     $name: Font family
-    $format: fontFamily
+    #! $format: fontFamily
   - style: Bold
     $name: Font style
-    $description: Save a font family change, then reopen this list to see its installed faces.
-    $dynamicSelect: true
+    $description: On Windhawk 1.7, type a style such as Bold. On 2.0, save the font family and reopen the list to select a style.
+    #! $dynamicSelect: true
   - inactiveOpacity: 50
     $name: Inactive lyric opacity (%)
-    $min: 0
-    $max: 100
-    $format: slider
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
   $name: Spotify lyrics
   $description: Requires Spotify desktop with Spicetify and ivLyrics installed, overlay output enabled.
 - cardLibraryFolder: "%ProgramData%\\AdaptiveCards"
@@ -7271,9 +7301,22 @@ static Face ReadFace(IDWriteFont* font) {
             static_cast<Windows::UI::Text::FontStretch>(font->GetStretch())};
 }
 
+// Keep lookup dependent so Windhawk 1.7 headers can omit the 2.0 dropdown APIs.
+// The selected style is read from the same string setting in both versions.
+template <typename Char>
+static void UpdateStyleDropdown(const Char* path, const Char* style = nullptr) {
+    if constexpr (requires {
+        Wh_ClearDynamicSelectOptions(path);
+        Wh_SetDynamicSelectOption(path, style, style);
+    }) {
+        if (style) Wh_SetDynamicSelectOption(path, style, style);
+        else Wh_ClearDynamicSelectOptions(path);
+    }
+}
+
 static Face FontStyleOptions(std::wstring const& familyName, std::wstring const& selected) {
     constexpr auto path = L"lyrics.style";
-    Wh_ClearDynamicSelectOptions(path);
+    UpdateStyleDropdown(path);
     com_ptr<IDWriteFactory> factory;
     com_ptr<IDWriteFontCollection> collection;
     UINT32 index;
@@ -7299,7 +7342,7 @@ static Face FontStyleOptions(std::wstring const& familyName, std::wstring const&
         std::wstring name(length+1,L'\0');
         if (FAILED(names->GetString(locale,name.data(),length+1))) continue;
         name.resize(length);
-        Wh_SetDynamicSelectOption(path,name.c_str(),name.c_str());
+        UpdateStyleDropdown(path, name.c_str());
         if (!_wcsicmp(name.c_str(),selected.c_str())) result=ReadFace(font.get());
     }
     return result;
