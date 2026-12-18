@@ -111,17 +111,19 @@ To reinstall, repeat either installation method.
 
 ## Privacy and network usage
 
-- **Weather is off by default.** Turn on **Enable online weather** and enter a city, or allow IP location. If you enter a city, only Open-Meteo receives the city name for lookup. With an empty city and IP location enabled, ipwho.is estimates your location from your IP address. Open-Meteo receives the resulting coordinates for forecasts and air quality. Icons and backgrounds come from jsDelivr and Unsplash.
+- **Weather is off by default.** Turn on **Enable online weather** and enter a city, or allow IP location. If you enter a city, only Open-Meteo receives the city name for lookup. With an empty city and IP location enabled, ipwho.is estimates your location from your IP address. Open-Meteo receives the resulting coordinates for forecasts and air quality. Weather icons load from a pinned Microsoft Fluent Emoji commit via jsDelivr (`cdn.jsdelivr.net`). The 400px-wide backgrounds load from a pinned commit in the author’s GitHub repository (`raw.githubusercontent.com`). The mod downloads images only as needed by visible Weather tiles and reuses cached copies.
 - **Weather refreshes** when its tile is visible and cached data is stale. The default interval is 15 minutes. Location is reused for up to six hours. Failed requests can retry after a minute. Requests already in progress may finish after Start closes.
 - **Wallpaper** starts in local mode. Use the source button to opt into Wallhaven. Online mode requests image lists and previews while browsing, advances about once a minute while visible, and downloads a full image when you select **Apply**. Your source choice is saved.
 - **Music and Lyrics** can display Spotify artwork. The ivLyrics listener receives lyrics and playback updates on this PC while a lyrics view is visible. If you set a forwarding port, the listener and local desktop relay also run when Start is closed. The default listener is 127.0.0.1 on port 15000. Set the forwarding port to 0 to stop background forwarding.
 - **CPU temperature** requests sensor data from your configured LibreHardwareMonitor URL at most once every two seconds while the CPU tile is visible. Leave the URL blank to disable it.
-- **Native widgets** use the Windows Widgets service. Providers can supply remote images and links. The installer downloads libraries from NuGet. The PowerShell command and the previews above use GitHub. Online services can see your IP address when you connect.
+- **Native widgets** use the Windows Widgets service. Providers can supply remote images and links. Native card `Action.OpenUrl` buttons open only HTTP and HTTPS links. The mod blocks other protocols and logs only the scheme name for troubleshooting. The installer downloads libraries from NuGet. The PowerShell command and the previews above use GitHub. Online services can see your IP address when you connect.
 - **Quick launch** tracks newly opened app windows while the widget is in your saved layout, even when Start is closed. It keeps up to 16 recent apps locally. Remove the widget and select **Done** to stop tracking. Your existing history is kept.
 
 ## Local storage
 
 Windhawk stores your layout and Quick launch history locally. Notes and To-Do use plain UTF-8 files named **notes.json** and **tasks.json** in the mod's storage folder.
+
+The mod caches weather images by filename in **Weather/Icons** and **Weather/Backgrounds** under the mod storage folder. All 18 images together use about 522 KiB. To refresh an image, disable the mod and delete its cached copy. The mod downloads it again when needed. Forecasts and air quality still require an internet connection.
 
 Downloaded desktop backgrounds go in the **Wallpaper** subfolder. Before uninstalling, save any notes, tasks or backgrounds you want to keep and switch Windows to a background outside the mod folder.
 
