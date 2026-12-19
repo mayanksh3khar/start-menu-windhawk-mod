@@ -123,11 +123,13 @@ To reinstall, repeat either installation method.
 
 ## Local storage
 
-Windhawk stores your layout and Quick launch history locally. Notes and To-Do use plain UTF-8 files named **notes.json** and **tasks.json** in the mod's storage folder.
+Windhawk's mod storage is shared across Windows accounts on this PC. The mod uses your Windows account ID (SID) to keep your layout, Quick launch history, folder choices and widget preferences separate.
 
-The mod caches weather images by filename in **Weather/Icons** and **Weather/Backgrounds** under the mod storage folder. All 18 images together use about 522 KiB. To refresh an image, disable the mod and delete its cached copy. The mod downloads it again when needed. Forecasts and air quality still require an internet connection.
+Notes and To-Do are plain UTF-8 files named **notes.json** and **tasks.json** under `Users/<SID>/`. **Other accounts with access to the storage folder can still read these files.** Avoid storing sensitive information here.
 
-Downloaded desktop backgrounds go in the **Wallpaper** subfolder. Before uninstalling, save any notes, tasks or backgrounds you want to keep and switch Windows to a background outside the mod folder.
+All accounts share the weather image cache in **Weather/Icons** and **Weather/Backgrounds** under the mod storage folder. All 18 images together use about 522 KiB. To refresh an image, disable the mod and delete its cached copy. The mod downloads it again when needed. Forecasts and air quality still require an internet connection.
+
+Downloaded desktop backgrounds go in **Users/<SID>/Wallpaper**. Before uninstalling, save any notes, tasks or backgrounds you want to keep and switch Windows to a background outside the mod folder.
 
 ## Changes to Windows settings
 
