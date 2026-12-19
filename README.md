@@ -96,7 +96,7 @@ The mod checks ownership, permissions and exact file hashes before loading. If t
 
 Re-enable the mod and choose **Edit widgets** > **Native Widgets**. Choose a widget and select **Done** to register it with Windows. **Discard** cancels the edit.
 
-Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. On disable or uninstall, the mod asks Windows to delete its native widget instances and releases the Adaptive Cards libraries when safe. Re-enabling recreates widgets from the saved layout. Provider-specific settings may reset. Windows may retain instances if the service is unavailable or deletion fails.
+Remove a native widget and select **Done** to request deletion of its Windows widget instance. Copies share an instance until you remove the last copy. Each time the mod unloads normally, it asks Windows to delete its native widget instances and releases the Adaptive Cards libraries when safe. This can happen during updates, reloads, disabling, uninstalling or exiting Windhawk. The next time the mod loads, it recreates widgets from the saved layout. Provider-specific settings may reset. Windows may retain instances if the service is unavailable or deletion fails.
 
 ### Remove or reinstall the libraries
 
@@ -123,9 +123,9 @@ To reinstall, repeat either installation method.
 
 ## Local storage
 
-Windhawk's mod storage is shared across Windows accounts on this PC. The mod uses your Windows account ID (SID) to keep your layout, Quick launch history, folder choices and widget preferences separate.
+Windhawk's mod storage is shared across Windows accounts. The mod separates layouts, folder choices and preferences by Windows account ID (SID). These settings remain in shared Windhawk storage and may be accessible to other accounts.
 
-Notes and To-Do are plain UTF-8 files named **notes.json** and **tasks.json** under `Users/<SID>/`. **Other accounts with access to the storage folder can still read these files.** Avoid storing sensitive information here.
+The mod uses Windows file permissions to protect **notes.json**, **tasks.json**, Quick Launch history, cached app icons and downloaded wallpapers under `Users/<SID>/`. Use a drive that supports Windows permissions, such as NTFS. If the mod cannot verify the folder's owner or permissions, it skips the affected storage operations. Quick Launch only launches packaged apps or existing local desktop executables.
 
 All accounts share the weather image cache in **Weather/Icons** and **Weather/Backgrounds** under the mod storage folder. All 18 images together use about 522 KiB. To refresh an image, disable the mod and delete its cached copy. The mod downloads it again when needed. Forecasts and air quality still require an internet connection.
 
