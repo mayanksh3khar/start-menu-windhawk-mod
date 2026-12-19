@@ -56,6 +56,8 @@ Build your own Start menu layout with **20 custom widgets** and **native Windows
 
 ### PC performance
 
+Windhawk runs a separate helper process for PC stats and the Photos and Wallpaper folder pickers. It starts and stops with the mod.
+
 - **CPU** shows how busy your processor is.
 - **GPU** shows how busy your graphics processor is.
 - **RAM** shows how much memory your PC is using.
